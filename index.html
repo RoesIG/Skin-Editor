@@ -1,0 +1,792 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#111116" />
+    <title>Skin Editor</title>
+    <link rel="icon" href="assets/avatar.png" type="image/png" />
+    <link rel="stylesheet" href="assets/icons.css" />
+    <link rel="stylesheet" href="editor.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <h1>
+        <img alt="" src="assets/avatar.png" width="34" height="34" />Skin Editor
+      </h1>
+      <label class="document-name" for="projectName"
+        ><i class="i-pencil-line" aria-hidden="true"></i
+        ><input
+          type="text"
+          id="projectName"
+          maxlength="80"
+          aria-label="Nombre del proyecto"
+          value="Mi skin"
+          spellcheck="false"
+      /></label>
+      <nav class="document-actions" aria-label="Archivos">
+        <button
+          id="newSkin"
+          class=""
+          title="Crear skin nueva"
+          aria-label="Crear skin nueva"
+        >
+          <i class="i-file-plus-2" aria-hidden="true"></i
+          ><span>Nueva</span></button
+        ><button
+          id="openProject"
+          class=""
+          title="Abrir proyecto .fxskin"
+          aria-label="Abrir proyecto .fxskin"
+        >
+          <i class="i-folder-open" aria-hidden="true"></i
+          ><span>Abrir</span></button
+        ><button
+          id="saveProject"
+          class=""
+          title="Descargar proyecto .fxskin (Ctrl+S)"
+          aria-label="Descargar proyecto .fxskin (Ctrl+S)"
+        >
+          <i class="i-save" aria-hidden="true"></i><span>Guardar</span>
+        </button>
+        <div class="line"></div>
+        <button
+          id="importOpen"
+          class=""
+          title="Importar un PNG o buscar una skin"
+          aria-label="Importar un PNG o buscar una skin"
+        >
+          <i class="i-upload" aria-hidden="true"></i
+          ><span>Importar</span></button
+        ><button
+          id="exportSkin"
+          class="primary"
+          title="Exportar PNG 64 × 64"
+          aria-label="Exportar PNG 64 × 64"
+        >
+          <i class="i-download" aria-hidden="true"></i><span>Exportar PNG</span>
+        </button>
+      </nav>
+      <input
+        type="file"
+        accept="application/json,.fxskin"
+        id="projectFile"
+        hidden
+      />
+      <input type="file" accept="image/png,.png" id="importSkin" hidden />
+    </header>
+    <dialog id="importDialog" aria-labelledby="importTitle">
+      <div class="dialog-head">
+        <h2 id="importTitle">Importar skin</h2>
+        <button id="closeImport" class="" title="Cerrar" aria-label="Cerrar">
+          <i class="i-x" aria-hidden="true"></i>
+        </button>
+      </div>
+      <button class="import-file" id="choosePNG">
+        <i class="i-image-up" aria-hidden="true"></i><strong>Elegir PNG</strong
+        ><small>64 × 64 o 64 × 32 píxeles</small>
+      </button>
+      <label for="minecraftName">Jugador de Minecraft Java</label>
+      <div class="lookup">
+        <input
+          id="minecraftName"
+          autocomplete="off"
+          maxlength="16"
+          placeholder="Nombre de jugador"
+          spellcheck="false"
+        /><button id="searchMinecraftSkin" class="primary">Buscar skin</button>
+      </div>
+      <p id="lookupStatus" role="status"></p>
+    </dialog>
+    <main class="editor-body">
+      <section class="tool-rail" aria-label="Herramientas">
+        <div class="tool-group">
+          <h2>Pintura</h2>
+          <button class="tool-btn active" data-tool="brush" title="Pincel (B)">
+            <i class="i-brush" aria-hidden="true"></i><small>Pincel</small>
+          </button>
+          <button class="tool-btn" data-tool="erase" title="Borrador (E)">
+            <i class="i-eraser" aria-hidden="true"></i><small>Borrar</small>
+          </button>
+          <button
+            class="tool-btn"
+            data-tool="eyedrop"
+            title="Cuentagotas (I) · Alt+clic para copiar rápidamente"
+          >
+            <i class="i-pipette" aria-hidden="true"></i><small>Pipeta</small>
+          </button>
+          <button class="tool-btn" data-tool="bucket" title="Relleno (G)">
+            <i class="i-paint-bucket" aria-hidden="true"></i
+            ><small>Relleno</small>
+          </button>
+          <button
+            id="shapeMenuToggle"
+            title="Figuras"
+            aria-expanded="false"
+            aria-controls="shapeMenu"
+            class="tool-btn"
+          >
+            <i class="i-shapes" aria-hidden="true"></i
+            ><small>Figuras</small></button
+          ><button class="tool-btn" data-tool="gradient" title="Degradado (D)">
+            <i class="i-blend" aria-hidden="true"></i><small>Degradar</small>
+          </button>
+        </div>
+        <div class="tool-group">
+          <h2>Selección</h2>
+          <button
+            class="tool-btn"
+            data-tool="select"
+            title="Selección rectangular (M) · Ctrl + clic selecciona una pieza completa"
+          >
+            <i class="i-square-dashed" aria-hidden="true"></i
+            ><small>Área</small>
+          </button>
+          <button class="tool-btn" data-tool="lasso" title="Lazo de selección">
+            <i class="i-lasso" aria-hidden="true"></i><small>Lazo</small>
+          </button>
+          <button
+            class="tool-btn"
+            id="railCopySelection"
+            title="Copiar diseño de la selección"
+          >
+            <i class="i-copy" aria-hidden="true"></i><small>Copiar</small>
+          </button>
+          <button
+            class="tool-btn"
+            id="railPasteSelection"
+            title="Pegar diseño copiado una vez"
+          >
+            <i class="i-clipboard-paste" aria-hidden="true"></i
+            ><small>Pegar</small>
+          </button>
+        </div>
+        <div class="tool-group">
+          <h2>Ajuste</h2>
+          <button class="tool-btn" data-tool="lighten" title="Aclarar">
+            <i class="i-sun" aria-hidden="true"></i><small>Aclarar</small>
+          </button>
+          <button class="tool-btn" data-tool="darken" title="Oscurecer">
+            <i class="i-moon" aria-hidden="true"></i><small>Oscurecer</small>
+          </button>
+          <button class="tool-btn" data-tool="replace" title="Reemplazar color">
+            <i class="i-replace" aria-hidden="true"></i><small>Cambiar</small>
+          </button>
+        </div>
+        <div class="rail-color-panel" title="Colores de pintura">
+          <button
+            class="rail-color-back fx-swatch"
+            data-color-for="backgroundColor"
+            id="railBackgroundSwatch"
+            title="Color secundario"
+          ></button>
+          <button
+            class="rail-color-main fx-swatch"
+            data-color-for="foreground"
+            id="railForegroundSwatch"
+            title="Color principal"
+          ></button>
+          <button
+            id="railSwapColors"
+            class=""
+            title="Intercambiar colores"
+            aria-label="Intercambiar colores"
+          >
+            <i class="i-arrow-left-right" aria-hidden="true"></i>
+          </button>
+        </div>
+      </section>
+      <section class="workbench" aria-label="Espacio de edición">
+        <div class="workbar">
+          <div class="history">
+            <button
+              id="undo"
+              class=""
+              title="Deshacer (Ctrl+Z)"
+              aria-label="Deshacer (Ctrl+Z)"
+            >
+              <i class="i-undo-2" aria-hidden="true"></i></button
+            ><button
+              id="redo"
+              class=""
+              title="Rehacer (Ctrl+Y)"
+              aria-label="Rehacer (Ctrl+Y)"
+            >
+              <i class="i-redo-2" aria-hidden="true"></i>
+            </button>
+          </div>
+          <div class="views" role="group" aria-label="Vista">
+            <button
+              id="view3d"
+              class="view-switch selected"
+              title="Vista 3D"
+              aria-label="Vista 3D"
+            >
+              <i class="i-box" aria-hidden="true"></i><span>3D</span></button
+            ><button
+              id="view2d"
+              class="view-switch"
+              title="Mapa UV"
+              aria-label="Mapa UV"
+            >
+              <i class="i-grid-2x2" aria-hidden="true"></i
+              ><span>2D</span></button
+            ><button
+              id="viewSplit"
+              class="view-switch"
+              title="Vista doble"
+              aria-label="Vista doble"
+            >
+              <i class="i-columns-2" aria-hidden="true"></i><span>Ambas</span>
+            </button>
+          </div>
+          <div class="display">
+            <button
+              id="gridToggle"
+              class=""
+              title="Cuadrícula"
+              aria-label="Cuadrícula"
+            >
+              <i class="i-grid-3x3" aria-hidden="true"></i></button
+            ><button
+              id="explode"
+              class=""
+              title="Separar partes"
+              aria-label="Separar partes"
+            >
+              <i class="i-expand" aria-hidden="true"></i></button
+            ><button
+              id="outerToggle"
+              class=""
+              title="Exterior visible"
+              aria-label="Exterior visible"
+            >
+              <i class="i-eye" aria-hidden="true"></i></button
+            ><button
+              id="resetCamera"
+              class=""
+              title="Restablecer cámara y zoom"
+              aria-label="Restablecer cámara y zoom"
+            >
+              <i class="i-scan" aria-hidden="true"></i></button
+            ><button
+              id="fullscreen"
+              class=""
+              title="Pantalla completa"
+              aria-label="Pantalla completa"
+            >
+              <i class="i-maximize" aria-hidden="true"></i>
+            </button>
+          </div>
+        </div>
+        <div class="stage" id="stage">
+          <canvas aria-label="Personaje Minecraft en 3D" id="glCanvas"></canvas
+          ><canvas aria-hidden="true" id="cursorCanvas"></canvas
+          ><canvas
+            aria-label="Textura desplegada en 2D"
+            height="768"
+            hidden=""
+            id="atlasCanvas"
+            width="768"
+          ></canvas>
+          <div class="stage-tag" id="stageTag">Vista 3D</div>
+          <button
+            aria-controls="stageHint"
+            aria-expanded="false"
+            aria-label="Ayuda de controles"
+            class="stage-help-toggle"
+            id="stageHelpToggle"
+            title="Ayuda de controles"
+            type="button"
+          >
+            ?
+          </button>
+          <div class="stage-hint" id="stageHint" role="status">
+            Clic derecho para girar · Rueda para acercar · Rueda pulsada o
+            espacio y arrastre para mover · Alt y clic para copiar color
+          </div>
+          <div class="stage-indicator" id="stageIndicator">
+            64 × 64 · Classic
+          </div>
+          <div class="camera-shortcuts" id="cameraShortcuts">
+            <button data-camera="front">Frente</button
+            ><button data-camera="back">Espalda</button
+            ><button data-camera="left">Izq.</button
+            ><button data-camera="right">Der.</button
+            ><button data-camera="top">Arriba</button>
+          </div>
+        </div>
+        <div class="bottom-dock">
+          <span id="toolName">Pincel</span><span id="targetName">Base</span
+          ><span id="pixelInfo">—</span
+          ><span id="statusText" role="status">Listo</span
+          ><button
+            id="exportPreview"
+            class=""
+            title="Descargar captura 3D"
+            aria-label="Descargar captura 3D"
+          >
+            <i class="i-camera" aria-hidden="true"></i><span>Captura 3D</span>
+          </button>
+        </div>
+      </section>
+      <aside class="inspector">
+        <nav class="sheets" aria-label="Inspector">
+          <button aria-controls="paintPanel" aria-pressed="true">
+            <i class="i-palette" aria-hidden="true"></i>Pintar</button
+          ><button aria-controls="modelPanel" aria-pressed="false">
+            <i class="i-person-standing" aria-hidden="true"></i>Modelo</button
+          ><button aria-controls="libraryPanel" aria-pressed="false">
+            <i class="i-folder" aria-hidden="true"></i>Proyectos
+          </button>
+        </nav>
+        <div class="scroll">
+          <section id="paintPanel" class="pane">
+            <section class="inspector-card color-card">
+              <h3><i class="i-droplet" aria-hidden="true"></i>Color</h3>
+              <div class="color-set">
+                <div class="color-row">
+                  <div class="color-swatch-label">
+                    <input
+                      hidden=""
+                      id="foreground"
+                      type="color"
+                      value="#976bff"
+                    /><button
+                      class="fx-swatch"
+                      data-color-for="foreground"
+                      id="foregroundSwatch"
+                      style="background: #976bff"
+                      title="Elegir color principal"
+                    ></button
+                    ><span>Principal</span>
+                  </div>
+                  <button
+                    class="swap-colors"
+                    id="swapColors"
+                    title="Intercambiar colores"
+                  >
+                    <i class="i-arrow-left-right" aria-hidden="true"></i>
+                  </button>
+                  <div class="color-swatch-label">
+                    <input
+                      hidden=""
+                      id="backgroundColor"
+                      type="color"
+                      value="#202432"
+                    /><button
+                      class="fx-swatch"
+                      data-color-for="backgroundColor"
+                      id="backgroundSwatch"
+                      style="background: #202432"
+                      title="Elegir color secundario"
+                    ></button
+                    ><span>Secundario</span>
+                  </div>
+                </div>
+                <label
+                  >HEX
+                  <input
+                    class="field-input"
+                    id="hexColor"
+                    maxlength="7"
+                    value="#976BFF"
+                /></label>
+              </div>
+              <div class="fx-color-picker" hidden="" id="fxColorPicker">
+                <strong id="fxColorTitle">Seleccionar color</strong
+                ><canvas
+                  aria-label="Saturación y brillo"
+                  height="140"
+                  id="fxColorArea"
+                  width="220"
+                ></canvas
+                ><label
+                  >Tono
+                  <input id="fxHue" max="359" min="0" type="range" value="0"
+                /></label>
+                <div class="picker-bottom">
+                  <span class="picker-preview" id="fxColorPreview"></span
+                  ><input
+                    aria-label="Color hexadecimal"
+                    class="field-input"
+                    id="fxPickerHex"
+                    maxlength="7"
+                    value="#A84360"
+                  />
+                </div>
+                <div class="picker-actions">
+                  <button class="mini-btn" id="fxColorCancel">Cancelar</button
+                  ><button class="mini-btn primary-action" id="fxColorAccept">
+                    Aceptar
+                  </button>
+                </div>
+              </div>
+              <div id="palette" aria-label="Paleta"></div>
+              <div class="recent-colors" id="recentColors"></div>
+              <div class="property-grid">
+                <label
+                  >Tamaño<input
+                    id="brushSize"
+                    max="8"
+                    min="1"
+                    type="range"
+                    value="1"
+                  /><output id="brushSizeVal">1 px</output></label
+                ><label
+                  >Opacidad
+                  <input
+                    id="opacity"
+                    max="100"
+                    min="1"
+                    type="range"
+                    value="100"
+                  /><output id="opacityVal">100%</output></label
+                ><label
+                  >Intensidad
+                  <input
+                    id="strength"
+                    max="100"
+                    min="1"
+                    type="range"
+                    value="35"
+                  /><output id="strengthVal">35%</output></label
+                >
+              </div>
+            </section>
+            <section class="inspector-card layers-card">
+              <h3><i class="i-layers" aria-hidden="true"></i>Capas</h3>
+              <div
+                class="paint-modes"
+                role="group"
+                aria-label="Superficie de pintura"
+              >
+                <button
+                  class="paint-mode"
+                  id="paintBase"
+                  aria-pressed="true"
+                  title="Pintar sobre la piel o ropa de base"
+                >
+                  Pintar base</button
+                ><button
+                  class="paint-mode"
+                  id="paintOuter"
+                  aria-pressed="false"
+                  title="Pintar accesorios y ropa exterior"
+                >
+                  Pintar exterior
+                </button>
+              </div>
+              <span id="paintModeHint" class="sr-only"></span>
+              <div class="layer-actions">
+                <button class="mini-btn" id="addBaseLayer">+ Base</button
+                ><button class="mini-btn" id="addOuterLayer">+ Exterior</button
+                ><button class="mini-btn" id="duplicateLayer">Duplicar</button>
+              </div>
+              <div class="layers" id="layers"></div>
+              <div class="layer-actions">
+                <button class="mini-btn" id="layerUp" title="Subir capa">
+                  <i class="i-arrow-up" aria-hidden="true"></i></button
+                ><button class="mini-btn" id="layerDown" title="Bajar capa">
+                  <i class="i-arrow-down" aria-hidden="true"></i></button
+                ><button class="mini-btn" id="mergeLayer">Combinar</button
+                ><button class="mini-btn danger" id="removeLayer">
+                  Eliminar
+                </button>
+              </div>
+              <div class="small-muted">
+                Las capas visibles se incluyen en el PNG. El ojo del visor solo
+                cambia la vista previa.
+              </div>
+            </section>
+            <details id="options" class="inspector-card">
+              <summary>
+                <i class="i-sliders-horizontal" aria-hidden="true"></i>Ajustes
+                de herramienta
+              </summary>
+              <div class="property-grid">
+                <div class="eyedrop-options" hidden="" id="eyedropOptions">
+                  <label
+                    >Copiar desde<select class="field-input" id="eyedropSource">
+                      <option value="visible">
+                        Color visible del personaje
+                      </option>
+                      <option value="layer">Solo la capa seleccionada</option>
+                    </select></label
+                  >
+                  <div class="sample-display">
+                    <span class="picked-swatch" id="pickedColor"></span
+                    ><span id="pickedHex">Sin muestras</span>
+                  </div>
+                  <p class="small-muted">
+                    La pipeta no copia sombras de iluminación. Alt + clic copia
+                    rápidamente un color con cualquier herramienta.
+                  </p>
+                </div>
+                <label
+                  >Tipo de degradado
+                  <select class="field-input" id="gradientType">
+                    <option value="linear">Lineal</option>
+                    <option value="radial">Radial</option>
+                    <option value="transparent">A transparencia</option>
+                    <option value="dither">Tramado (pixel art)</option>
+                  </select></label
+                ><label
+                  >Patrón para pincel y relleno<select
+                    class="field-input"
+                    id="patternType"
+                  >
+                    <option value="solid">Color sólido</option>
+                    <option value="checker">Ajedrezado (2 colores)</option>
+                    <option value="stripes">Rayas horizontales</option>
+                    <option value="diagonal">Rayas diagonales</option>
+                    <option value="fabric">Textura de tela</option>
+                  </select></label
+                ><label
+                  >Escala del patrón<input
+                    id="patternScale"
+                    max="6"
+                    min="1"
+                    type="range"
+                    value="2"
+                  /><output id="patternScaleVal">2 px</output></label
+                ><label class="inline-check"
+                  ><input id="gradientMiddle" type="checkbox" /> Degradado de
+                  tres colores</label
+                >
+                <div class="mid-gradient" hidden="" id="gradientMiddleSettings">
+                  <label
+                    >Color intermedio<input
+                      hidden=""
+                      id="gradientMid"
+                      type="color"
+                      value="#5973d5" /><button
+                      class="fx-swatch"
+                      data-color-for="gradientMid"
+                      id="gradientMidSwatch"
+                      style="background: #5973d5"
+                      title="Elegir color intermedio"
+                    ></button></label
+                  ><label
+                    >Posición intermedia<input
+                      id="gradientMidPosition"
+                      max="90"
+                      min="10"
+                      type="range"
+                      value="50"
+                    /><output id="gradientMidPositionVal">50%</output></label
+                  >
+                </div>
+                <label
+                  >Relleno de figura
+                  <select class="field-input" id="shapeFill">
+                    <option value="outline">Contorno</option>
+                    <option value="fill">Relleno</option>
+                  </select></label
+                ><label
+                  >Tolerancia de relleno
+                  <input
+                    id="tolerance"
+                    max="100"
+                    min="0"
+                    type="range"
+                    value="0"
+                  /><output id="toleranceVal">0</output></label
+                >
+                <div class="selection-actions">
+                  <button class="mini-btn" id="selectFace">
+                    Seleccionar cara</button
+                  ><button class="mini-btn" id="selectPart">
+                    Seleccionar pieza completa</button
+                  ><button class="mini-btn" id="selectAllTarget">
+                    Seleccionar todo el cuerpo</button
+                  ><label class="inline-check"
+                    ><input id="limitSelectionPart" type="checkbox" /> Limitar
+                    selección a la pieza de inicio</label
+                  ><button class="mini-btn" id="invertSelection">
+                    Invertir área</button
+                  ><button class="mini-btn" id="clearSelection">
+                    Quitar selección</button
+                  ><button class="mini-btn primary-action" id="copySelection">
+                    Copiar diseño</button
+                  ><button class="mini-btn primary-action" id="pasteSelection">
+                    Pegar en…</button
+                  ><button class="mini-btn" id="mirrorToOtherArm">
+                    Duplicar al otro brazo</button
+                  ><button
+                    class="mini-btn"
+                    id="rotatePaste"
+                    title="Girar 90° el diseño copiado"
+                  >
+                    Girar 90°</button
+                  ><button
+                    class="mini-btn"
+                    id="flipPasteX"
+                    title="Reflejar horizontalmente"
+                  >
+                    <i
+                      class="i-flip-horizontal-2"
+                      aria-hidden="true"
+                    ></i></button
+                  ><button
+                    class="mini-btn"
+                    id="flipPasteY"
+                    title="Reflejar verticalmente"
+                  >
+                    <i class="i-flip-vertical-2" aria-hidden="true"></i>
+                  </button>
+                </div>
+                <button
+                  class="mini-btn"
+                  id="fillSelection"
+                  title="Rellenar toda la selección con el color principal"
+                >
+                  Rellenar selección
+                </button>
+                <div class="select-note" id="pasteTransformStatus">
+                  Primero copia una selección
+                </div>
+                <div class="select-note" id="selectNote">
+                  Sin selección. Los trazos afectan solo a la cara sobre la que
+                  pintas.
+                </div>
+              </div>
+            </details>
+          </section>
+          <section id="modelPanel" class="pane" hidden>
+            <section class="inspector-card">
+              <h3><i class="i-box" aria-hidden="true"></i>Personaje</h3>
+              <div class="property-grid">
+                <label
+                  >Ver capas<select class="field-input" id="layerPreview">
+                    <option value="both">Base y exterior</option>
+                    <option value="base">Solo base</option>
+                    <option value="outer">Solo exterior</option>
+                    <option value="ghost">Exterior semitransparente</option>
+                  </select></label
+                ><label class="inline-check"
+                  ><input id="symmetryToggle" type="checkbox" /> Simetría
+                  izquierda/derecha (pinceles)</label
+                ><label
+                  >Modelo
+                  <select class="field-input" id="modelType">
+                    <option value="classic">Classic · brazos 4 px</option>
+                    <option value="slim">Slim · brazos 3 px</option>
+                  </select></label
+                ><label
+                  >Separación del cuerpo
+                  <input
+                    id="explodeDistance"
+                    max="12"
+                    min="1"
+                    type="range"
+                    value="5"
+                  /><output id="explodeVal">5</output></label
+                ><label
+                  >Brillo de visualización
+                  <input
+                    id="viewBrightness"
+                    max="150"
+                    min="35"
+                    type="range"
+                    value="100"
+                  /><output id="brightnessVal">100%</output></label
+                >
+                <div class="part-buttons" id="partButtons"></div>
+                <button class="mini-btn" id="showAllParts">
+                  Mostrar todo el cuerpo
+                </button>
+              </div>
+            </section>
+          </section>
+          <section id="libraryPanel" class="pane" hidden>
+            <section class="inspector-card project-box">
+              <h3>
+                <i class="i-hard-drive" aria-hidden="true"></i>Guardado local
+              </h3>
+              <div class="project-buttons">
+                <button class="mini-btn" id="saveLocal">Guardar ahora</button
+                ><button class="mini-btn" id="recoverLocal">
+                  Recuperar último</button
+                ><button class="mini-btn" id="clearLocal">
+                  Borrar guardado
+                </button>
+              </div>
+              <div class="library-box">
+                <div class="section-heading">MIS PROYECTOS</div>
+                <select class="field-input" id="savedProjects">
+                  <option value="">— Mis proyectos guardados —</option>
+                </select>
+                <div class="project-buttons">
+                  <button class="mini-btn" id="saveLibrary">Guardar</button
+                  ><button class="mini-btn" id="saveLibraryCopy">
+                    Guardar copia</button
+                  ><button class="mini-btn" id="loadLibrary">Abrir</button
+                  ><button class="mini-btn danger" id="deleteLibrary">
+                    Eliminar
+                  </button>
+                </div>
+                <div class="small-muted">
+                  Hasta 12 proyectos locales. Guarda una copia en archivo antes
+                  de cambiar de dispositivo.
+                </div>
+              </div>
+              <div class="small-muted" id="autosaveStatus">
+                Guardado automático en este navegador.
+              </div>
+            </section>
+            <section class="inspector-card backups">
+              <h3>
+                <i class="i-archive" aria-hidden="true"></i>Respaldo completo
+              </h3>
+              <p>
+                Incluye el trabajo actual, la biblioteca y los colores recientes
+                de este navegador.
+              </p>
+              <button
+                id="backupExport"
+                class=""
+                title="Descargar respaldo"
+                aria-label="Descargar respaldo"
+              >
+                <i class="i-download" aria-hidden="true"></i
+                ><span>Descargar respaldo</span></button
+              ><button
+                id="backupImport"
+                class=""
+                title="Restaurar respaldo"
+                aria-label="Restaurar respaldo"
+              >
+                <i class="i-folder-open" aria-hidden="true"></i
+                ><span>Restaurar respaldo</span></button
+              ><input
+                id="backupFile"
+                type="file"
+                hidden
+                accept=".json,application/json"
+              />
+              <p id="backupStatus" role="status"></p>
+            </section>
+          </section>
+        </div>
+      </aside>
+    </main>
+    <div class="shape-menu" hidden="" id="shapeMenu">
+      <button class="mini-btn" data-tool="line">╱ Línea</button
+      ><button class="mini-btn" data-tool="rectangle">▢ Rectángulo</button
+      ><button class="mini-btn" data-tool="ellipse">◯ Elipse</button>
+    </div>
+    <div aria-live="polite" class="notice" id="notice" role="status"></div>
+    <script src="config.js"></script>
+    <script src="src/core.js"></script>
+    <script src="src/storage.js"></script>
+    <script src="src/paint.js"></script>
+    <script src="src/renderer.js"></script>
+    <script src="src/interaction.js"></script>
+    <script src="src/inspector.js"></script>
+    <script src="src/backup.js"></script>
+    <script src="src/import.js"></script>
+    <script src="src/workspace.js"></script>
+    <script src="src/app.js"></script>
+  </body>
+</html>
