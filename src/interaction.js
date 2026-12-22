@@ -1,6 +1,7 @@
 "use strict";
 // Ratón, lápiz, cámara, gestos y sincronización entre vistas.
 function hoverPointer(e) {
+  if (floating) return;
   if (drag?.kind === "orbit") return;
   const p = tool === "eyedrop" ? eyedropAt(e) : point(e);
   hover = p;
@@ -18,7 +19,7 @@ function drawHover2D(p) {
   if (!p.face) return;
   const ctx = atlasCtx,
     scale = atlas.width / 64,
-    span = brushSize,
+    span = tool === "pixels" ? 1 : brushSize,
     half = Math.floor((span - 1) / 2);
   if (tool === "stamp" && clipboard) {
     let w = stampRotation % 2 ? clipboard.height : clipboard.width,
@@ -41,7 +42,7 @@ function drawHover2D(p) {
         py = p.y + y - half;
       if (
         !faceFilter(px, py, p.face) ||
-        (selection && !selection[py * 64 + px])
+        (tool !== "pixels" && selection && !selection[py * 64 + px])
       )
         continue;
       ctx.fillStyle = "rgba(255,219,110,.23)";
@@ -64,7 +65,8 @@ function pick2D(event) {
     x = Math.floor(((event.clientX - box.left) * 64) / box.width),
     y = Math.floor(((event.clientY - box.top) * 64) / box.height);
   if (!validPixel(x, y)) return null;
-  const face = findFace(x, y);
+  const face = findFace(x, y, currentTarget());
+  if (face && !viewAlpha(face.target, face.part)) return null;
   if (!face)
     return tool === "select" || tool === "lasso"
       ? { x, y, part: null, face: null }
@@ -86,7 +88,55 @@ function afterChange() {
   queueSave();
 }
 function startPointer(e) {
+  if (drag && drag.pointer !== e.pointerId) return;
+  refFocus = false;
+  if (document.activeElement?.matches("button,input,select"))
+    document.activeElement.blur();
+  try {
+    beginPointer(e);
+  } finally {
+    if (drag) {
+      drag.pointer = e.pointerId;
+      drag.surface = e.currentTarget;
+      drag.buttons = e.buttons;
+    }
+  }
+}
+function beginPointer(e) {
   const mode = canvasMode(e);
+  if (e.button === 2 || e.button === 1 || (e.button === 0 && spaceDown)) {
+    hover = null;
+    drawCursor();
+    drag = {
+      kind: e.button === 1 || spaceDown || mode === "2d" ? "pan" : "orbit",
+      mode,
+      x: e.clientX,
+      y: e.clientY,
+    };
+    e.preventDefault();
+    e.target.setPointerCapture(e.pointerId);
+    return;
+  }
+  if (e.button !== 0) return;
+  if (floating) {
+    e.preventDefault();
+    const hit = point(e);
+    if (hit?.face) {
+      placePixels(hit);
+      drag = { kind: "place", mode };
+      e.target.setPointerCapture(e.pointerId);
+    }
+    return;
+  }
+  if (tool === "pixels") {
+    e.preventDefault();
+    const hit = point(e);
+    if (!hit?.face) return notify("Elige una cara visible del tipo activo");
+    lastFace = hit.face;
+    beginMark(e, hit, mode);
+    e.target.setPointerCapture(e.pointerId);
+    return;
+  }
   if (
     e.button === 0 &&
     (tool === "eyedrop" || (e.altKey && tool !== "select" && tool !== "lasso"))
@@ -103,20 +153,8 @@ function startPointer(e) {
     notify("Activa «Capa exterior» para pintar sus detalles");
     return;
   }
-  if (e.button === 2 || e.button === 1 || (e.button === 0 && spaceDown)) {
-    hover = null;
-    drawCursor();
-    drag = {
-      kind: e.button === 1 || spaceDown || mode === "2d" ? "pan" : "orbit",
-      mode,
-      x: e.clientX,
-      y: e.clientY,
-    };
-    e.preventDefault();
-    e.target.setPointerCapture(e.pointerId);
-    return;
-  }
-  if (e.button !== 0) return;
+  if (!PART_NAMES.some((_, i) => viewAlpha(currentTarget(), i)))
+    return notify("Muestra el tipo activo en Modelo para editarlo");
   const p = point(e);
   if (!p && (tool === "select" || tool === "lasso")) {
     e.preventDefault();
@@ -160,10 +198,7 @@ function startPointer(e) {
     stampAt(p);
     return;
   }
-  if (tool === "select" && (e.ctrlKey || e.metaKey) && p.face) {
-    selectWholePart(p.part);
-    return;
-  }
+
   if (tool === "select" || tool === "lasso") {
     drag = {
       kind: tool,
@@ -217,6 +252,20 @@ function movePointer(e) {
   const mode = canvasMode(e);
   if (!drag) {
     hoverPointer(e);
+    return;
+  }
+  if (drag.pointer != null && e.pointerId !== drag.pointer) return;
+  if (e.buttons === 0 && e.type === "pointermove") {
+    cancelGesture();
+    return;
+  }
+  if (drag.kind === "mark") {
+    moveMark(e);
+    return;
+  }
+  if (drag.kind === "place") {
+    const hit = point(e);
+    if (hit?.face) placePixels(hit);
     return;
   }
   if (drag.kind === "pan") {
@@ -345,8 +394,60 @@ function movePointer(e) {
   requestComposite();
   queueSave();
 }
+function cancelGesture() {
+  const d = drag;
+  drag = null;
+  hover = null;
+  spaceDown = false;
+  if (d?.surface?.hasPointerCapture(d.pointer))
+    d.surface.releasePointerCapture(d.pointer);
+  if (d?.kind === "paint") afterChange();
+  if (d?.kind === "mark") {
+    selection = d.initial;
+    pixelOwners = d.origOwners;
+    updateSelectionNote();
+  }
+  if (d) {
+    render2D();
+    drawCursor();
+  }
+}
 function endPointer(e) {
-  if (!drag) return;
+  if (!drag || (drag.pointer != null && drag.pointer !== e.pointerId)) return;
+  if (drag.kind === "mark") {
+    endMark(e);
+    drag = null;
+    return;
+  }
+  if (drag.kind === "place") {
+    drag = null;
+    if (floating?.frame) {
+      cancelAnimationFrame(floating.frame);
+      floating.frame = 0;
+      previewPixels();
+    }
+    return;
+  }
+  if (
+    drag.kind === "select" &&
+    drag.subtract &&
+    drag.start?.face &&
+    Math.hypot(
+      e.clientX - drag.screenStart[0],
+      e.clientY - drag.screenStart[1],
+    ) < 4
+  ) {
+    const part = drag.start.part;
+    drag = null;
+    selectWholePart(part);
+    return;
+  }
+  if (drag.kind === "orbit" || drag.kind === "pan") {
+    movePointer(e);
+    drag = null;
+    return;
+  }
+
   if (
     (drag.kind === "select" || drag.kind === "lasso") &&
     Math.hypot(
@@ -432,12 +533,34 @@ function endPointer(e) {
   drag = null;
   if (e?.clientX !== undefined) hoverPointer(e);
 }
+function wheelDelta(e) {
+  const unit = e.deltaMode;
+  const d =
+    e.deltaY *
+    (unit === 1
+      ? 32
+      : unit === 2
+        ? Math.max(100, glCanvas.clientHeight * 0.55)
+        : 1);
+  return Number.isFinite(d) ? Math.max(-480, Math.min(480, d)) : 0;
+}
 function wheelZoom(e) {
   e.preventDefault();
-  if (canvasMode(e) === "2d") zoomUVAt(e);
-  else zoomCameraAt(e.clientX, e.clientY, e.deltaY);
+  const d = wheelDelta(e);
+  if (!d) return;
+  hover = null;
+  if (canvasMode(e) === "2d")
+    zoomUVAt({
+      clientX: e.clientX,
+      clientY: e.clientY,
+      deltaY: d,
+      preventDefault() {},
+    });
+  else zoomCameraAt(e.clientX, e.clientY, d);
+  syncFromPrimary();
 }
 function setView(next) {
+  cancelGesture();
   view = next;
   $("stage").dataset.view = next;
   glCanvas.hidden = next === "2d";
@@ -450,9 +573,13 @@ function setView(next) {
     next === "3d" ? "Vista 3D" : next === "2d" ? "Mapa UV" : "Vista 3D + UV";
   $("cameraShortcuts").hidden = next === "2d";
   $("stageHint").textContent =
-    "Rueda: zoom donde apuntas · Rueda pulsada / Espacio + arrastrar: mover · Clic derecho: girar 3D";
+    tool === "pixels"
+      ? "Ctrl + clic para alternar · Arrastra para agregar · Ctrl + C / X / V · Enter o Esc"
+      : "Rueda: zoom donde apuntas · Rueda pulsada / Espacio + arrastrar: mover · Clic derecho: girar 3D";
   hover = null;
   drawCursor();
   resizeGL();
   render2D();
+  resizeRef();
+  scheduleRender();
 }

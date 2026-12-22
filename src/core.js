@@ -1,5 +1,5 @@
 "use strict";
-// Skin Editor 1.0 · estado compartido, geometría UV, composición e historial. Base 6D.
+// Skin Editor 1.1 · estado compartido, geometría UV, composición e historial. Base 6D.
 const $ = (id) => document.getElementById(id),
   SIZE = 64,
   PIXELS = SIZE * SIZE,
@@ -15,6 +15,7 @@ const PART_NAMES = [
 ];
 const FACES = ["frente", "espalda", "derecha", "izquierda", "arriba", "abajo"];
 const TOOL_NAMES = {
+  pixels: "Píxeles",
   stamp: "Pegar diseño",
   brush: "Pincel",
   erase: "Borrador",
@@ -145,25 +146,31 @@ let gl,
   glCanvas = $("glCanvas"),
   atlas = $("atlasCanvas"),
   atlasCtx = atlas.getContext("2d", { willReadFrequently: true });
-let faceTextureCache = new Map(),
-  gpu = null,
+let gpu = null,
   software = null,
   sceneTextureCanvas = document.createElement("canvas"),
   sceneCtx = sceneTextureCanvas.getContext("2d", { willReadFrequently: true });
 sceneTextureCanvas.width = sceneTextureCanvas.height = 64;
 let composed = new Uint8ClampedArray(PIXELS * 4),
   canvasImage = sceneCtx.createImageData(64, 64);
-const partState = (i) =>
-  SKIN_BOXES.map((b, j) => ({
-    ...b,
-    index: j,
-    w: b.slim && model === "slim" ? 3 : b.w,
-    pos: [
-      b.pos[0] +
-        (b.slim && model === "slim" ? (j === 2 ? 0.5 : j === 3 ? -0.5 : 0) : 0),
-      ...b.pos.slice(1),
-    ],
-  }))[i];
+const partsByModel = Object.fromEntries(
+  ["classic", "slim"].map((kind) => [
+    kind,
+    SKIN_BOXES.map((b, index) => {
+      const slim = b.slim && kind === "slim";
+      return {
+        ...b,
+        index,
+        w: slim ? 3 : b.w,
+        pos: [
+          b.pos[0] + (slim ? (index === 2 ? 0.5 : -0.5) : 0),
+          ...b.pos.slice(1),
+        ],
+      };
+    }),
+  ]),
+);
+const partState = (i, kind = model) => partsByModel[kind][i];
 function rectsFor(box, outer = false) {
   const [x, y] = outer ? box.outer : box.base,
     w = box.w,
@@ -178,23 +185,34 @@ function rectsFor(box, outer = false) {
     { face: "abajo", x: x + d + w, y, w, h: d },
   ];
 }
-function allRects(target) {
-  return SKIN_BOXES.map((_, i) => {
-    const b = partState(i);
-    return rectsFor(b, target === "outer").map((r, fi) => ({
-      ...r,
-      part: i,
-      fi,
-      target,
-    }));
-  }).flat();
+const layouts = {};
+for (const kind of ["classic", "slim"]) {
+  const map = (layouts[kind] = { faces: Array(4096) });
+  for (const target of ["base", "outer"]) {
+    map[target] = partsByModel[kind].flatMap((b, part) =>
+      rectsFor(b, target === "outer").map((r, fi) => ({
+        ...r,
+        part,
+        fi,
+        target,
+      })),
+    );
+    for (const f of map[target])
+      for (let y = f.y; y < f.y + f.h; y++)
+        map.faces.fill(f, y * 64 + f.x, y * 64 + f.x + f.w);
+  }
 }
-function findFace(x, y, target = layers[activeLayer]?.target || "base") {
-  return (
-    allRects(target).find(
-      (f) => x >= f.x && y >= f.y && x < f.x + f.w && y < f.y + f.h,
-    ) || null
-  );
+function allRects(target, kind = model) {
+  return layouts[kind][target];
+}
+function findFace(
+  x,
+  y,
+  target = layers[activeLayer]?.target || "base",
+  kind = model,
+) {
+  const f = validPixel(x, y) && layouts[kind].faces[y * 64 + x];
+  return f && f.target === target ? f : null;
 }
 function validPixel(x, y) {
   return x >= 0 && x < 64 && y >= 0 && y < 64;
@@ -230,6 +248,7 @@ function newLayer(name, target = "base", data) {
   };
 }
 function initNew() {
+  resetAuxiliary();
   clearTimeout(saveTimer);
   dirty = false;
   lastFace = null;
@@ -265,18 +284,25 @@ function snapshot() {
     layers: layers.map((l) => ({ ...l, data: new Uint8ClampedArray(l.data) })),
     activeLayer,
     selection: selection ? new Uint8Array(selection) : null,
+    origins: [...pixelOwners]
+      .map(([n, l]) => [n, layers.indexOf(l)])
+      .filter(([, k]) => k >= 0),
     model,
     outerShown,
     outerPreview,
     visibleParts: [...visibleParts],
+    outerParts: [...outerParts],
     exploded,
     explodeGap,
   };
 }
 function restore(s) {
+  resetPixelState();
+  outerParts = [...s.outerParts];
   layers = s.layers.map((l) => ({ ...l, data: new Uint8ClampedArray(l.data) }));
   activeLayer = Math.min(s.activeLayer, layers.length - 1);
   selection = s.selection ? new Uint8Array(s.selection) : null;
+  pixelOwners = new Map(s.origins.map(([n, k]) => [n, layers[k]]));
   model = s.model || model;
   outerShown = s.outerShown;
   outerPreview = s.outerPreview || "both";
@@ -317,10 +343,9 @@ function layerPixel(l, n) {
   let p = n * 4;
   return [l.data[p], l.data[p + 1], l.data[p + 2], l.data[p + 3]];
 }
-function composite() {
-  faceTextureCache.clear();
+function rasterLayers(source, composed = new Uint8ClampedArray(PIXELS * 4)) {
   composed.fill(0);
-  for (const l of layers) {
+  for (const l of source) {
     if (!l.visible) continue;
     for (let i = 0; i < PIXELS; i++) {
       let n = i * 4,
@@ -335,9 +360,22 @@ function composite() {
       composed[n + 3] = Math.round(oa * 255);
     }
   }
+  return composed;
+}
+function composite() {
+  rasterLayers(layers, composed);
   canvasImage.data.set(composed);
   sceneCtx.putImageData(canvasImage, 0, 0);
+  uploadView(floating?.rgba || composed);
+}
+function uploadView(pixels) {
+  displayRGBA = pixels;
+  if (pixels !== composed) {
+    canvasImage.data.set(pixels);
+    overlayCtx.putImageData(canvasImage, 0, 0);
+  }
   if (gpu) {
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, gpu.texture);
     gl.texImage2D(
       gl.TEXTURE_2D,
@@ -348,7 +386,7 @@ function composite() {
       0,
       gl.RGBA,
       gl.UNSIGNED_BYTE,
-      composed,
+      pixels,
     );
   }
   render2D();

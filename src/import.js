@@ -3,7 +3,7 @@
 function encodeRawLayerToBase64(l) {
   return btoa(String.fromCharCode(...l.data));
 }
-function splitImport(img, w, h) {
+function splitImport(img, w, h, kind = h === 32 ? "classic" : model) {
   const c = document.createElement("canvas");
   c.width = 64;
   c.height = 64;
@@ -32,21 +32,21 @@ function splitImport(img, w, h) {
       [4, 5],
       [2, 3],
     ]) {
-      const src = rectsFor(partState(sourceIndex), false),
-        dst = rectsFor(partState(targetIndex), false);
+      const src = rectsFor(partState(sourceIndex, kind), false),
+        dst = rectsFor(partState(targetIndex, kind), false);
       const fmap = [0, 1, 3, 2, 4, 5];
       dst.forEach((r, fi) => copyFace(src[fmap[fi]], r, true));
     }
   }
   const bas = new Uint8ClampedArray(PIXELS * 4),
     ext = new Uint8ClampedArray(PIXELS * 4);
-  for (const r of allRects("base"))
+  for (const r of allRects("base", kind))
     for (let y = r.y; y < r.y + r.h; y++)
       for (let x = r.x; x < r.x + r.w; x++) {
         let n = (y * 64 + x) * 4;
         bas.set(d.slice(n, n + 4), n);
       }
-  for (const r of allRects("outer"))
+  for (const r of allRects("outer", kind))
     for (let y = r.y; y < r.y + r.h; y++)
       for (let x = r.x; x < r.x + r.w; x++) {
         let n = (y * 64 + x) * 4;
@@ -95,6 +95,7 @@ function importPNG(file) {
 
 let service = null;
 function useImage(img, kind) {
+  resetAuxiliary();
   model = kind;
   $("modelType").value = model;
   layers = splitImport(img, img.width, img.height);

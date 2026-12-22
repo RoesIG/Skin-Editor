@@ -15,10 +15,11 @@ function setupCanvasEvents(c) {
     }
   });
   c.addEventListener("pointerup", endPointer);
-  c.addEventListener("pointercancel", endPointer);
-  c.addEventListener("lostpointercapture", (e) => {
-    if (drag) endPointer(e);
-  });
+  for (const event of ["pointercancel", "lostpointercapture"])
+    c.addEventListener(event, (e) => {
+      if (drag && drag.pointer === e.pointerId && drag.surface === c)
+        cancelGesture();
+    });
   c.addEventListener("contextmenu", (e) => e.preventDefault());
   c.addEventListener("wheel", wheelZoom, { passive: false });
 }
@@ -51,6 +52,21 @@ function bind() {
     );
   };
   for (const c of [glCanvas, atlas]) setupCanvasEvents(c);
+  $("mainView").addEventListener(
+    "wheel",
+    (e) => {
+      if (e.target !== $("mainView") || view === "3d") return;
+      e.preventDefault();
+      zoomUVAt({
+        deltaY: wheelDelta(e),
+        clientX: e.clientX,
+        clientY: e.clientY,
+        preventDefault() {},
+      });
+      syncFromPrimary();
+    },
+    { passive: false },
+  );
   $("gridToggle").classList.toggle("toggled", grid);
   button("view3d", () => setView("3d"));
   button("view2d", () => setView("2d"));
@@ -66,17 +82,27 @@ function bind() {
   });
   button("outerToggle", () => {
     remember();
-    outerShown = !outerShown;
-    updateToggles();
-    render2D();
-    scheduleRender();
-    queueSave();
+    outerShown =
+      !outerShown ||
+      outerPreview === "base" ||
+      !outerParts.some(Boolean) ||
+      prefs.outer === 0;
+    if (outerShown) {
+      if (outerPreview === "base") outerPreview = "both";
+      if (!outerParts.some(Boolean)) outerParts.fill(true);
+      if (prefs.outer === 0) {
+        prefs.outer = 100;
+        savePrefs();
+      }
+    } else if (outerPreview === "outer") outerPreview = "both";
+    refreshView();
     if (outerShown && countExteriorPixels() === 0)
       notify(
         "La segunda capa está vacía. Pulsa «Pintar exterior» y dibuja encima del personaje.",
       );
   });
   button("resetCamera", () => {
+    cancelGesture();
     yaw = -0.32;
     pitch = 0.14;
     zoom = 60;
@@ -99,9 +125,8 @@ function bind() {
   $("layerPreview").onchange = (e) => {
     remember();
     outerPreview = e.target.value;
-    render2D();
-    scheduleRender();
-    queueSave();
+    outerShown = true;
+    refreshView();
   };
   button("paintBase", () => setPaintTarget("base"));
   button("paintOuter", () => setPaintTarget("outer"));
@@ -110,6 +135,7 @@ function bind() {
     updatePasteInfo();
   });
   button("railPasteSelection", () => {
+    if (clip11) return beginPaste();
     if (!clipboard) return notify("Primero copia una selección");
     updateTool("stamp");
     notify(
@@ -181,10 +207,20 @@ function bind() {
       return;
     }
     if (view === "2d") setView("3d");
+    const pending = floating,
+      previousSelection = selection;
+    floating = null;
+    selection = null;
+    uploadView(composed);
+    updateSelectionTexture();
     drawGL();
     glCanvas.toBlob((blob) => {
       if (blob) download(blob, fileSafe() + "-vista-3d.png");
     }, "image/png");
+    floating = pending;
+    selection = previousSelection;
+    uploadView(pending?.rgba || composed);
+    updateSelectionTexture();
   });
   $("foreground").oninput = (e) => {
     fg = e.target.value;
@@ -279,6 +315,9 @@ function bind() {
   $("shapeFill").onchange = (e) => (shapeFill = e.target.value);
   $("modelType").onchange = (e) => {
     remember();
+    selection = null;
+    pixelOwners.clear();
+    lastFace = null;
     model = e.target.value;
     rebuildModel();
     updateAll();
@@ -316,7 +355,8 @@ function bind() {
   button("fillSelection", () => {
     if (!selection || !selection.some(Boolean))
       return notify("Primero selecciona una zona");
-    if (layers[activeLayer].locked) return notify("Capa bloqueada");
+    if (!writable(layers[activeLayer]))
+      return notify("Capa bloqueada u oculta");
     remember();
     for (let y = 0; y < 64; y++)
       for (let x = 0; x < 64; x++)
@@ -351,6 +391,7 @@ function bind() {
     updatePasteInfo();
   });
   button("pasteSelection", () => {
+    if (clip11) return beginPaste();
     if (!clipboard) return notify("Primero copia una selección");
     updateTool("stamp");
     notify(
@@ -369,13 +410,6 @@ function bind() {
   button("flipPasteY", () => {
     stampFlipY = !stampFlipY;
     updatePasteInfo();
-  });
-  button("showAllParts", () => {
-    remember();
-    visibleParts = Array(6).fill(true);
-    renderParts();
-    scheduleRender();
-    queueSave();
   });
   button("addBaseLayer", () => addLayer("base"));
   button("addOuterLayer", () => addLayer("outer"));
@@ -432,19 +466,27 @@ function bind() {
   document.addEventListener("keyup", (e) => {
     if (e.code === "Space") spaceDown = false;
   });
-  window.addEventListener("blur", () => (spaceDown = false));
+  window.addEventListener("blur", cancelGesture);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) cancelGesture();
+  });
   document.addEventListener("keydown", (e) => {
-    if ($("importDialog").open || e.defaultPrevented) return;
+    if (document.querySelector("dialog[open]") || e.defaultPrevented) return;
     if (
       e.code === "Space" &&
-      !e.target.closest("input,textarea,select,button,[contenteditable]")
+      !e.target.closest("input,textarea,select,[contenteditable]")
     ) {
       spaceDown = true;
-      e.preventDefault();
+      if (!e.target.closest("button")) e.preventDefault();
       return;
     }
     const editing = e.target.closest("input,textarea,select,[contenteditable]");
-    if (editing) return;
+    if (
+      editing &&
+      !e.target.matches("input[type=range],input[type=checkbox],#pixelLayer")
+    )
+      return;
+    if (pixelKey(e)) return;
     let c = e.ctrlKey || e.metaKey;
     if (e.key === "Escape" && $("stage").classList.contains("help-open")) {
       $("stage").classList.remove("help-open");
@@ -501,6 +543,7 @@ function bind() {
   window.addEventListener("resize", resizeGL);
   resizeObserver = new ResizeObserver(resizeGL);
   resizeObserver.observe($("stage"));
+  resizeObserver.observe($("mainView"));
   window.addEventListener("beforeunload", () => {
     if (dirty) saveLocal(true);
   });
@@ -555,6 +598,9 @@ function mergeLayer() {
 
 function start() {
   bind();
+  bindDisplay();
+  bindPixels();
+  bindComparison();
   initGL();
   document.body.dataset.renderer = software ? "cpu" : "webgl";
   bindWorkspace();

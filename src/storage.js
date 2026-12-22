@@ -22,6 +22,9 @@ function saveData() {
     })),
     activeLayer,
     visibleParts,
+    ...(outerParts.some((v, i) => v !== visibleParts[i])
+      ? { outerParts: [...outerParts] }
+      : {}),
   };
 }
 function savedIndex() {
@@ -135,7 +138,7 @@ function saveLocal(quiet = false) {
     if (!quiet) notify("No se pudo guardar; descarga el proyecto");
   }
 }
-function loadData(doc) {
+function decodeLayers(doc) {
   validateSkin(doc);
   const result = doc.layers.map((l) => {
     const raw = atob(l.data);
@@ -148,6 +151,11 @@ function loadData(doc) {
       opacity: Math.max(0, Math.min(1, +l.opacity || 0)),
     };
   });
+  return result;
+}
+function loadData(doc) {
+  const result = decodeLayers(doc);
+  resetAuxiliary();
   savedProjectId = null;
   lastFace = null;
   hover = null;
@@ -170,6 +178,10 @@ function loadData(doc) {
     Array.isArray(doc.visibleParts) && doc.visibleParts.length === 6
       ? doc.visibleParts.map(Boolean)
       : Array(6).fill(true);
+  outerParts =
+    Array.isArray(doc.outerParts) && doc.outerParts.length === 6
+      ? doc.outerParts.map(Boolean)
+      : [...visibleParts];
   selection = null;
   undoStack = [];
   redoStack = [];

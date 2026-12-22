@@ -16,7 +16,7 @@ function sampleActiveTexel(hit) {
     : null;
 }
 function sampleVisible2D(hit) {
-  if (!hit || (hit.face.target === "outer" && !outerShown)) return null;
+  if (!hit || !viewAlpha(hit.face.target, hit.part)) return null;
   const rgba = sampleCompositeTexel(hit);
   return rgba && rgba[3] > 0 ? rgba : null;
 }
@@ -57,7 +57,9 @@ function sampleVisible3D(clientX, clientY) {
   const baseY =
     baseFace.y +
     Math.min(baseFace.h - 1, Math.floor((outerY * baseFace.h) / face.h));
-  let under = Array.from(getPixel(baseX, baseY));
+  let under = viewAlpha("base", outside.part)
+    ? Array.from(getPixel(baseX, baseY))
+    : [0, 0, 0, 0];
   // The directly hit base pixel is the best sample when both targets match.
   if (base && base.part === outside.part && base.fi === outside.fi) under = bp;
   return { ...outside, color: compositeOver(under, op) };
@@ -172,7 +174,12 @@ function paintAt(
   )
     return;
   const f = face || findFace(x, y);
-  if (!f || (face && !faceFilter(x, y, face))) return;
+  if (
+    !f ||
+    !viewAlpha(layers[activeLayer].target, f.part) ||
+    (face && !faceFilter(x, y, face))
+  )
+    return;
   if (selection && !selection[y * 64 + x]) return;
   if (
     drag?.strokePixels &&
@@ -363,6 +370,7 @@ function gradientScreenAt(a, b) {
       : null;
   let changed = 0;
   for (let i = 0; i < 6; i++) {
+    if (!viewAlpha(layers[activeLayer].target, i)) continue;
     let box = partState(i),
       faces = softwareCorners(box, layers[activeLayer].target === "outer"),
       rects = rectsFor(box, layers[activeLayer].target === "outer");
@@ -428,7 +436,13 @@ function gradientAt(a, b, face) {
     len = Math.max(1, Math.hypot(dx, dy));
   for (let y = 0; y < 64; y++)
     for (let x = 0; x < 64; x++) {
-      if (!domain[y * 64 + x]) continue;
+      const surface = findFace(x, y);
+      if (
+        !surface ||
+        !viewAlpha(surface.target, surface.part) ||
+        !domain[y * 64 + x]
+      )
+        continue;
       if (
         gradMode === "radial" &&
         !selection &&
@@ -498,8 +512,12 @@ function selectScreen(
   // In a screen rectangle selection is based on projected texel centers.
   const camera = cameraMatrix();
   for (let i = 0; i < 6; i++) {
-    if (!visibleParts[i] || (restrictedPart !== null && restrictedPart !== i))
+    if (
+      !viewAlpha(layers[activeLayer].target, i) ||
+      (restrictedPart !== null && restrictedPart !== i)
+    )
       continue;
+    if (!viewAlpha(layers[activeLayer].target, i)) continue;
     let box = partState(i),
       faces = softwareCorners(box, layers[activeLayer].target === "outer"),
       rects = rectsFor(box, layers[activeLayer].target === "outer");
@@ -533,6 +551,8 @@ function selectScreen(
   queueSave();
 }
 function copyActiveSelection() {
+  if (tool === "pixels" || refFocus) return copyPixels(false);
+  clip11 = null;
   if (!selection) return notify("Primero selecciona un área");
   const indexes = [];
   for (let y = 0; y < 64; y++)
@@ -626,9 +646,18 @@ function duplicateToOppositeArm() {
     for (let x = 0; x < 64; x++)
       if (selection[y * 64 + x]) {
         const face = findFace(x, y, target);
-        if (!face || (face.part !== 2 && face.part !== 3)) continue;
+        if (
+          !face ||
+          !viewAlpha(target, face.part) ||
+          (face.part !== 2 && face.part !== 3)
+        )
+          continue;
         const flipped = mirroredTexel(x, y, face);
-        if (!flipped) continue;
+        if (
+          !flipped ||
+          !viewAlpha(target, flipped.face?.part ?? (face.part === 2 ? 3 : 2))
+        )
+          continue;
         const colour = Array.from(
           l.data.slice((y * 64 + x) * 4, (y * 64 + x) * 4 + 4),
         );
@@ -741,6 +770,8 @@ function selectWholePart(part) {
   return true;
 }
 function updateSelectionNote() {
+  if (!selection || tool !== "pixels") pixelOwners.clear();
+  updatePixelUI();
   let n = selection ? selection.reduce((a, b) => a + b, 0) : 0;
   $("selectNote").textContent = n
     ? `${n} píxeles seleccionados. Los efectos quedan limitados a esta área.`
@@ -748,6 +779,7 @@ function updateSelectionNote() {
   updateSelectionTexture();
 }
 function drawSelection2D() {
+  const selection = displayMask();
   if (!selection) return;
   const ctx = atlasCtx,
     s = atlas.width / 64;
@@ -787,27 +819,38 @@ function drawSelection2D() {
     }
 }
 function render2D() {
+  if (view === "3d") return;
   atlasCtx.clearRect(0, 0, atlas.width, atlas.height);
   atlasCtx.imageSmoothingEnabled = false;
-  atlasCtx.drawImage(sceneTextureCanvas, 0, 0, atlas.width, atlas.height);
   const s = atlas.width / 64;
-  if (!outerShown || outerPreview === "base") {
-    for (const r of allRects("outer"))
-      atlasCtx.clearRect(r.x * s, r.y * s, r.w * s, r.h * s);
-  }
-  if (outerPreview === "outer") {
-    for (const r of allRects("base"))
-      atlasCtx.clearRect(r.x * s, r.y * s, r.w * s, r.h * s);
-  }
+  for (const t of ["base", "outer"])
+    for (const r of allRects(t)) {
+      const alpha = viewAlpha(t, r.part);
+      if (!alpha) continue;
+      atlasCtx.globalAlpha = alpha;
+      atlasCtx.drawImage(
+        displayRGBA === composed ? sceneTextureCanvas : overlayCanvas,
+        r.x,
+        r.y,
+        r.w,
+        r.h,
+        r.x * s,
+        r.y * s,
+        r.w * s,
+        r.h * s,
+      );
+    }
+  atlasCtx.globalAlpha = 1;
   atlasCtx.strokeStyle = "rgba(255,255,255,.18)";
   atlasCtx.lineWidth = 2;
-  for (const f of allRects(layers[activeLayer]?.target || "base"))
-    atlasCtx.strokeRect(
-      f.x * s + 0.5,
-      f.y * s + 0.5,
-      f.w * s - 0.5,
-      f.h * s - 0.5,
-    );
+  for (const f of allRects(currentTarget()))
+    if (viewAlpha(f.target, f.part))
+      atlasCtx.strokeRect(
+        f.x * s + 0.5,
+        f.y * s + 0.5,
+        f.w * s - 0.5,
+        f.h * s - 0.5,
+      );
   if (grid) {
     atlasCtx.lineWidth = 1;
     atlasCtx.strokeStyle = "rgba(217,165,194,.27)";

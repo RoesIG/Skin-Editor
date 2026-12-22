@@ -147,7 +147,7 @@ function bindWorkspace() {
     $("gridToggle").setAttribute("aria-pressed", String(grid)),
   );
   $("railPasteSelection").addEventListener("click", () => {
-    if (clipboard) focusTool("stamp");
+    if (clipboard && !clip11) focusTool("stamp");
   });
   $("importDialog").addEventListener("click", (e) => {
     const box = e.currentTarget.getBoundingClientRect();

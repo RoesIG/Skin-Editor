@@ -4,10 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#111116" />
-    <title>Skin Editor</title>
+    <title>Skin Editor 1.1</title>
     <link rel="icon" href="assets/avatar.png" type="image/png" />
     <link rel="stylesheet" href="assets/icons.css" />
-    <link rel="stylesheet" href="editor.css" />
+    <link rel="stylesheet" href="editor.css?v=1.1" />
+    <link rel="stylesheet" href="studio.css?v=1.1" />
   </head>
   <body>
     <header class="app-header">
@@ -50,6 +51,12 @@
           <i class="i-save" aria-hidden="true"></i><span>Guardar</span>
         </button>
         <div class="line"></div>
+        <button id="mixOpen" title="Fusionar skins" aria-label="Fusionar skins">
+          <i class="i-blend"></i><span>Fusionar skins</span>
+        </button>
+        <button id="refOpen" title="Referencias" aria-label="Referencias">
+          <i class="i-columns-2"></i><span>Referencias</span>
+        </button>
         <button
           id="importOpen"
           class=""
@@ -144,6 +151,20 @@
           </button>
           <button class="tool-btn" data-tool="lasso" title="Lazo de selección">
             <i class="i-lasso" aria-hidden="true"></i><small>Lazo</small>
+          </button>
+          <button
+            class="tool-btn"
+            data-tool="pixels"
+            title="Marcar píxeles · Ctrl + clic o arrastre"
+          >
+            <i class="i-grid-3x3"></i><small>Píxeles</small>
+          </button>
+          <button
+            class="tool-btn"
+            id="movePixels"
+            title="Mover selección (corte y pegado)"
+          >
+            <i class="i-scan"></i><small>Mover</small>
           </button>
           <button
             class="tool-btn"
@@ -280,40 +301,124 @@
           </div>
         </div>
         <div class="stage" id="stage">
-          <canvas aria-label="Personaje Minecraft en 3D" id="glCanvas"></canvas
-          ><canvas aria-hidden="true" id="cursorCanvas"></canvas
-          ><canvas
-            aria-label="Textura desplegada en 2D"
-            height="768"
-            hidden=""
-            id="atlasCanvas"
-            width="768"
-          ></canvas>
-          <div class="stage-tag" id="stageTag">Vista 3D</div>
-          <button
-            aria-controls="stageHint"
-            aria-expanded="false"
-            aria-label="Ayuda de controles"
-            class="stage-help-toggle"
-            id="stageHelpToggle"
-            title="Ayuda de controles"
-            type="button"
-          >
-            ?
-          </button>
-          <div class="stage-hint" id="stageHint" role="status">
-            Clic derecho para girar · Rueda para acercar · Rueda pulsada o
-            espacio y arrastre para mover · Alt y clic para copiar color
+          <div id="mainView">
+            <canvas
+              aria-label="Personaje Minecraft en 3D"
+              id="glCanvas"
+            ></canvas
+            ><canvas aria-hidden="true" id="cursorCanvas"></canvas
+            ><canvas
+              aria-label="Textura desplegada en 2D"
+              height="768"
+              hidden=""
+              id="atlasCanvas"
+              width="768"
+            ></canvas>
+            <div class="stage-tag" id="stageTag">Vista 3D</div>
+            <button
+              aria-controls="stageHint"
+              aria-expanded="false"
+              aria-label="Ayuda de controles"
+              class="stage-help-toggle"
+              id="stageHelpToggle"
+              title="Ayuda de controles"
+              type="button"
+            >
+              ?
+            </button>
+            <div class="stage-hint" id="stageHint" role="status">
+              Clic derecho para girar · Rueda para acercar · Rueda pulsada o
+              espacio y arrastre para mover · Alt y clic para copiar color
+            </div>
+            <div class="stage-indicator" id="stageIndicator">
+              64 × 64 · Classic
+            </div>
+            <div class="camera-shortcuts" id="cameraShortcuts">
+              <button data-camera="front">Frente</button
+              ><button data-camera="back">Espalda</button
+              ><button data-camera="left">Izq.</button
+              ><button data-camera="right">Der.</button
+              ><button data-camera="top">Arriba</button>
+            </div>
           </div>
-          <div class="stage-indicator" id="stageIndicator">
-            64 × 64 · Classic
-          </div>
-          <div class="camera-shortcuts" id="cameraShortcuts">
-            <button data-camera="front">Frente</button
-            ><button data-camera="back">Espalda</button
-            ><button data-camera="left">Izq.</button
-            ><button data-camera="right">Der.</button
-            ><button data-camera="top">Arriba</button>
+          <aside id="refView" hidden>
+            <div class="ref-top">
+              <strong>Referencia</strong><span>Solo lectura</span>
+              <button
+                id="refHide"
+                title="Ocultar referencia"
+                aria-label="Ocultar referencia"
+              >
+                ×
+              </button>
+            </div>
+            <div class="ref-top">
+              <select id="refList" aria-label="Referencia actual"></select
+              ><button
+                id="refAdd"
+                title="Añadir referencia"
+                aria-label="Añadir referencia"
+              >
+                +</button
+              ><button id="refRemove">Quitar</button>
+            </div>
+            <div id="refSpace">
+              <canvas id="refCanvas" aria-label="Referencia 3D"></canvas>
+              <div id="refUVFrame">
+                <canvas
+                  id="refUV"
+                  width="768"
+                  height="768"
+                  aria-label="Referencia UV"
+                ></canvas>
+              </div>
+            </div>
+            <div class="ref-tools">
+              <label class="inline-check"
+                ><input id="refSync" type="checkbox" />Sincronizar cámara</label
+              >
+              <button id="refEyes">Visibilidad</button
+              ><select id="refTarget" aria-label="Seleccionar en referencia">
+                <option value="base">Base</option>
+                <option value="outer">Exterior</option></select
+              ><button id="refCopy">Copiar</button
+              ><button id="refClear">Limpiar</button>
+            </div>
+            <p id="refHelp">Ctrl + clic para marcar · Arrastra para girar</p>
+            <div id="refOptions" hidden>
+              <div class="dialog-head">
+                <strong>Visibilidad de referencia</strong
+                ><button id="refDone">Listo</button>
+              </div>
+              <div id="refMatrix" class="parts-grid"></div>
+            </div>
+          </aside>
+          <div id="pixelBar" hidden>
+            <div class="pixelLine">
+              <strong id="pixelTitle"></strong><span id="pixelInfoBar"></span
+              ><button id="pixelClear">Quitar selección</button
+              ><button id="pixelCopy">Copiar</button
+              ><button id="pixelCut">Cortar</button
+              ><button id="pixelPaste">Pegar</button>
+            </div>
+            <div id="transform" hidden>
+              <div class="pixelLine">
+                <label
+                  >Destino
+                  <select id="pixelLayer"></select
+                ></label>
+                <button id="turnPixel" title="Girar 90°">↻ 90°</button
+                ><button id="mirrorH" title="Reflejar horizontalmente">
+                  <i class="i-flip-horizontal-2"></i> H
+                </button>
+                <button id="mirrorV" title="Reflejar verticalmente">
+                  <i class="i-flip-vertical-2"></i> V
+                </button>
+                <button id="cancelPixels">Cancelar</button
+                ><button class="primary" id="applyPixels">Aplicar</button>
+              </div>
+              <p id="pixelStatus" role="status"></p>
+            </div>
           </div>
         </div>
         <div class="bottom-dock">
@@ -692,10 +797,41 @@
                     value="100"
                   /><output id="brightnessVal">100%</output></label
                 >
-                <div class="part-buttons" id="partButtons"></div>
-                <button class="mini-btn" id="showAllParts">
-                  Mostrar todo el cuerpo
-                </button>
+                <div class="view-settings">
+                  <h3>Visibilidad del visor</h3>
+                  <p class="small-muted">Estos ajustes no afectan al PNG.</p>
+                  <label
+                    >Base<input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value="100"
+                      id="baseOpacity"
+                    /><output id="basePercent">100%</output></label
+                  >
+                  <label
+                    >Exterior<input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value="100"
+                      id="outerOpacity"
+                    /><output id="outerPercent">100%</output></label
+                  >
+                  <div class="choices">
+                    <button id="showAllParts">Todo</button
+                    ><button id="onlyBase">Solo base</button
+                    ><button id="onlyOuter">Solo exterior</button>
+                  </div>
+                  <div class="parts-grid" id="partButtons"></div>
+                </div>
+                <label
+                  >Calidad del visor<select id="quality">
+                    <option value="auto">Auto</option>
+                    <option value="normal">Normal</option>
+                    <option value="high">Alta</option>
+                  </select></label
+                >
               </div>
             </section>
           </section>
@@ -777,16 +913,97 @@
       ><button class="mini-btn" data-tool="ellipse">◯ Elipse</button>
     </div>
     <div aria-live="polite" class="notice" id="notice" role="status"></div>
-    <script src="config.js"></script>
-    <script src="src/core.js"></script>
-    <script src="src/storage.js"></script>
-    <script src="src/paint.js"></script>
-    <script src="src/renderer.js"></script>
-    <script src="src/interaction.js"></script>
-    <script src="src/inspector.js"></script>
-    <script src="src/backup.js"></script>
-    <script src="src/import.js"></script>
-    <script src="src/workspace.js"></script>
-    <script src="src/app.js"></script>
+    <dialog id="sourceDialog" aria-labelledby="sourceTitle">
+      <div class="dialog-head">
+        <h2 id="sourceTitle"></h2>
+        <button id="closeSource" aria-label="Cerrar">×</button>
+      </div>
+      <div class="sourceForm">
+        <label
+          >Modelo para PNG de 64 × 64<select id="sourceModel">
+            <option value="classic">Classic · 4 px</option>
+            <option value="slim">Slim · 3 px</option>
+          </select></label
+        >
+        <button id="sourceBrowse" class="primary">
+          <i class="i-folder-open"></i>Abrir PNG o .fxskin</button
+        ><input
+          hidden
+          type="file"
+          id="sourceFile"
+          accept=".png,.fxskin,image/png"
+        />
+        <label>Mis proyectos<select id="sourceLibrary"></select></label
+        ><button id="sourceUse">Usar proyecto</button>
+        <p role="status" id="sourceMessage"></p>
+      </div>
+    </dialog>
+    <dialog id="mixDialog" aria-labelledby="mixTitle">
+      <div class="dialog-head">
+        <h2 id="mixTitle">Fusionar skins</h2>
+        <button id="closeMix" aria-label="Cerrar">×</button>
+      </div>
+      <div class="mixGrid">
+        <section>
+          <div class="mixModels">
+            <figure>
+              <figcaption>Principal</figcaption>
+              <canvas id="mixMain"></canvas><span id="mainCaption"></span>
+            </figure>
+            <figure>
+              <figcaption>Donante</figcaption>
+              <canvas id="mixDonor"></canvas><span id="donorCaption"></span>
+            </figure>
+            <figure>
+              <figcaption>Resultado</figcaption>
+              <canvas id="mixResult"></canvas><span id="outCaption"></span>
+            </figure>
+          </div>
+          <div class="mixToolbar">
+            <span>Arrastra para girar · Rueda para acercar</span
+            ><button id="mixChange">Cambiar donante</button>
+          </div>
+          <label id="convertRow" hidden
+            ><input type="checkbox" id="convertArms" /><span
+              id="conversion"
+            ></span
+          ></label>
+          <p id="mixInfo" role="status"></p>
+        </section>
+        <section>
+          <h3>Piezas de la donante</h3>
+          <div class="choices" id="mixQuick">
+            <button data-set="both">Todo</button
+            ><button data-set="base">Solo base</button
+            ><button data-set="outer">Solo exterior</button
+            ><button data-set="clear">Limpiar</button>
+          </div>
+          <div id="mixMatrix" class="parts-grid"></div>
+          <div class="choices" id="mixModes">
+            <button id="mixReplace">Reemplazar</button
+            ><button id="mixOverlay">Superponer</button>
+          </div>
+          <p id="modeHelp" class="small-muted"></p>
+        </section>
+      </div>
+      <footer>
+        <button id="cancelMix">Cancelar</button
+        ><button class="primary" id="applyMix">Confirmar fusión</button>
+      </footer>
+    </dialog>
+    <script src="config.js?v=1.1"></script>
+    <script src="src/core.js?v=1.1"></script>
+    <script src="src/storage.js?v=1.1"></script>
+    <script src="src/paint.js?v=1.1"></script>
+    <script src="src/renderer.js?v=1.1"></script>
+    <script src="src/interaction.js?v=1.1"></script>
+    <script src="src/inspector.js?v=1.1"></script>
+    <script src="src/backup.js?v=1.1"></script>
+    <script src="src/import.js?v=1.1"></script>
+    <script src="src/workspace.js?v=1.1"></script>
+    <script src="src/display.js?v=1.1"></script>
+    <script src="src/pixels.js?v=1.1"></script>
+    <script src="src/comparison.js?v=1.1"></script>
+    <script src="src/app.js?v=1.1"></script>
   </body>
 </html>

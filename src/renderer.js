@@ -2,20 +2,14 @@
 // Visores WebGL y CPU, cámara y detección de píxeles.
 // CPU canvas fallback for systems that disable WebGL. Keeps all painting and picking functional.
 function initSoftware() {
-  software = {
-    ctx: glCanvas.getContext("2d", { alpha: true }),
-    pick: document.createElement("canvas"),
-  };
-  software.pickCtx = software.pick.getContext("2d", {
-    willReadFrequently: true,
-  });
+  software = { ctx: glCanvas.getContext("2d", { alpha: true }) };
   resizeGL();
   notify("Vista 3D con renderizado compatible activada");
 }
-function softwareCorners(box, outer) {
+function softwareCorners(box, outer, separated = exploded, gap = explodeGap) {
   let [cx, cy, cz] = box.pos,
-    dist = exploded ? explodeGap : 0;
-  if (exploded) {
+    dist = separated ? gap : 0;
+  if (separated) {
     if (box.index === 0) cy += dist;
     if (box.index === 2) cx -= dist;
     if (box.index === 3) cx += dist;
@@ -70,303 +64,61 @@ function lerpVertex(corners, u, v) {
       d[k] * (1 - u) * v,
   );
 }
-// CPU canvas fallback. Each skin face is drawn as two textured triangles instead of
-// issuing one Canvas path for every texel. The nearest-neighbour sampler keeps sharp pixels.
-function affineTriangle(ctx, src, dst, texture = sceneTextureCanvas) {
-  const [a, b, c] = src,
-    [A, B, C] = dst;
-  const det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
-  if (Math.abs(det) < 1e-7) return;
-  const u = (c[1] - a[1]) / det,
-    v = -(b[1] - a[1]) / det,
-    w = -(c[0] - a[0]) / det,
-    z = (b[0] - a[0]) / det;
-  const X = B.x - A.x,
-    Y = C.x - A.x,
-    P = B.y - A.y,
-    Q = C.y - A.y;
-  const aa = X * u + Y * v,
-    cc = X * w + Y * z,
-    bb = P * u + Q * v,
-    dd = P * w + Q * z;
-  const ee = A.x - aa * a[0] - cc * a[1],
-    ff = A.y - bb * a[0] - dd * a[1];
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(A.x, A.y);
-  ctx.lineTo(B.x, B.y);
-  ctx.lineTo(C.x, C.y);
-  ctx.closePath();
-  ctx.clip();
-  ctx.setTransform(aa, bb, cc, dd, ee, ff);
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(texture, 0, 0);
-  ctx.restore();
-}
-function texturedQuad(ctx, points, r) {
-  // Isolate each skin face: sampling directly from the UV atlas can leak
-  // pixels belonging to adjacent faces across anti-aliased triangle edges.
-  const key = `${r.x},${r.y},${r.w},${r.h}`;
-  let faceTexture = faceTextureCache.get(key);
-  if (!faceTexture) {
-    faceTexture = document.createElement("canvas");
-    faceTexture.width = r.w;
-    faceTexture.height = r.h;
-    const faceCtx = faceTexture.getContext("2d");
-    faceCtx.imageSmoothingEnabled = false;
-    faceCtx.drawImage(sceneTextureCanvas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
-    faceTextureCache.set(key, faceTexture);
-  }
-  const src = [
-    [0, 0],
-    [r.w, 0],
-    [r.w, r.h],
-    [0, r.h],
-  ];
-  affineTriangle(
-    ctx,
-    [src[0], src[1], src[2]],
-    [points[0], points[1], points[2]],
-    faceTexture,
-  );
-  affineTriangle(
-    ctx,
-    [src[0], src[2], src[3]],
-    [points[0], points[2], points[3]],
-    faceTexture,
-  );
-}
-function rectContainsPixels(r) {
-  for (let y = r.y; y < r.y + r.h; y++)
-    for (let x = r.x; x < r.x + r.w; x++)
-      if (composed[(y * 64 + x) * 4 + 3] > 0) return true;
-  return false;
-}
-function rectContainsSelection(r) {
-  if (!selection) return false;
-  for (let y = r.y; y < r.y + r.h; y++)
-    for (let x = r.x; x < r.x + r.w; x++)
-      if (selection[y * 64 + x]) return true;
-  return false;
-}
-// All grid corners, painted texels and cursor outlines use exactly the same
-// world-space positions. This prevents perspective seams and off-by-one lines.
-function projectedFaceLattice(corners, r, m) {
-  const vertices = new Array((r.w + 1) * (r.h + 1));
-  for (let y = 0; y <= r.h; y++)
-    for (let x = 0; x <= r.w; x++)
-      vertices[y * (r.w + 1) + x] = projectVertex(
-        lerpVertex(corners, x / r.w, y / r.h),
-        m,
-      );
-  return vertices;
-}
-function drawSoftwareFace(ctx, face, m, viewWidth) {
-  const { r, corners, target, fi } = face,
-    points = projectedFaceLattice(corners, r, m),
-    step = r.w + 1;
-  if (points.some((p) => !p)) return;
-  const brightness = Math.max(
-    0.25,
-    Math.min(1.8, [1, 0.68, 0.83, 0.89, 1.12, 0.59][fi] * viewLight),
-  );
-  const alphaMultiplier =
-    target === "outer" && outerPreview === "ghost" ? 0.3 : 1;
-  const colors = new Map();
-  for (let y = 0; y < r.h; y++)
-    for (let x = 0; x < r.w; x++) {
-      const src = 4 * ((r.y + y) * 64 + r.x + x),
-        alpha = (composed[src + 3] / 255) * alphaMultiplier;
-      if (alpha < 0.004) {
-        if (!grid || target !== layers[activeLayer]?.target) continue;
-        ctx.fillStyle =
-          "rgba(" +
-          [163, 156, 207].map((c) => Math.round(c * brightness)).join(",") +
-          ",.98)";
-        const a = points[y * step + x],
-          b = points[y * step + x + 1],
-          c = points[(y + 1) * step + x + 1],
-          d = points[(y + 1) * step + x];
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.lineTo(c.x, c.y);
-        ctx.lineTo(d.x, d.y);
-        ctx.closePath();
-        ctx.fill();
-        continue;
-      }
-      const key =
-        ((composed[src] << 24) |
-          (composed[src + 1] << 16) |
-          (composed[src + 2] << 8) |
-          composed[src + 3]) >>>
-        0;
-      let color = colors.get(key);
-      if (!color) {
-        color = `rgba(${Math.min(255, Math.round(composed[src] * brightness))},${Math.min(255, Math.round(composed[src + 1] * brightness))},${Math.min(255, Math.round(composed[src + 2] * brightness))},${alpha})`;
-        colors.set(key, color);
-      }
-      const tl = points[y * step + x],
-        tr = points[y * step + x + 1],
-        br = points[(y + 1) * step + x + 1],
-        bl = points[(y + 1) * step + x];
-      ctx.beginPath();
-      ctx.moveTo(tl.x, tl.y);
-      ctx.lineTo(tr.x, tr.y);
-      ctx.lineTo(br.x, br.y);
-      ctx.lineTo(bl.x, bl.y);
-      ctx.closePath();
-      ctx.fillStyle = color;
-      ctx.fill();
-    }
-  // Canvas renderer parity: highlight selected texels even when outer pixels are empty.
-  if (selection && target === layers[activeLayer]?.target) {
-    for (let y = 0; y < r.h; y++)
-      for (let x = 0; x < r.w; x++) {
-        if (!selection[(r.y + y) * 64 + r.x + x]) continue;
-        const tl = points[y * step + x],
-          tr = points[y * step + x + 1],
-          br = points[(y + 1) * step + x + 1],
-          bl = points[(y + 1) * step + x];
-        ctx.beginPath();
-        ctx.moveTo(tl.x, tl.y);
-        ctx.lineTo(tr.x, tr.y);
-        ctx.lineTo(br.x, br.y);
-        ctx.lineTo(bl.x, bl.y);
-        ctx.closePath();
-        ctx.fillStyle = "rgba(62,207,255,.28)";
-        ctx.fill();
-      }
-  }
-  if (!grid || target !== layers[activeLayer]?.target) return;
-  // Grid lines are drawn from each face's own true texel boundaries.
-  // They never cross from one UV island into another.
-  ctx.save();
-  // Keep texel-grid strokes inside their own projected face boundary.
-  ctx.beginPath();
-  ctx.moveTo(points[0].x, points[0].y);
-  ctx.lineTo(points[r.w].x, points[r.w].y);
-  ctx.lineTo(points[r.h * step + r.w].x, points[r.h * step + r.w].y);
-  ctx.lineTo(points[r.h * step].x, points[r.h * step].y);
-  ctx.closePath();
-  ctx.clip();
-  ctx.beginPath();
-  for (let x = 0; x <= r.w; x++) {
-    for (let y = 0; y <= r.h; y++) {
-      const pt = points[y * step + x];
-      if (y === 0) ctx.moveTo(pt.x, pt.y);
-      else ctx.lineTo(pt.x, pt.y);
-    }
-  }
-  for (let y = 0; y <= r.h; y++) {
-    for (let x = 0; x <= r.w; x++) {
-      const pt = points[y * step + x];
-      if (x === 0) ctx.moveTo(pt.x, pt.y);
-      else ctx.lineTo(pt.x, pt.y);
-    }
-  }
-  ctx.strokeStyle = "rgba(56,52,86,.78)";
-  ctx.lineWidth = Math.max(0.7, Math.min(1.35, viewWidth / 950));
-  ctx.stroke();
-  ctx.restore();
-}
+// El visor CPU comparte el muestreo por centro de píxel con las vistas auxiliares.
 function drawSoftware() {
   if (!software) return;
-  const ctx = software.ctx,
-    w = glCanvas.width,
-    h = glCanvas.height;
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  const m = cameraMatrix(),
-    faces = [],
-    eye = cameraEye();
-  for (const target of ["base", "outer"]) {
-    if (
-      (target === "outer" && (!outerShown || outerPreview === "base")) ||
-      (target === "base" && outerPreview === "outer")
-    )
-      continue;
-    for (let i = 0; i < 6; i++) {
-      if (!visibleParts[i]) continue;
-      const b = partState(i),
-        quads = softwareCorners(b, target === "outer"),
-        uvs = rectsFor(b, target === "outer");
-      for (let fi = 0; fi < 6; fi++) {
-        const corners = quads[fi],
-          r = uvs[fi],
-          a = corners[0],
-          bb = corners[1],
-          cc = corners[2];
-        if (
-          target === "outer" &&
-          !rectContainsPixels(r) &&
-          !(grid && layers[activeLayer]?.target === "outer") &&
-          !(layers[activeLayer]?.target === "outer" && rectContainsSelection(r))
-        )
-          continue;
-        const normal = cross(
-          bb.map((v, k) => v - a[k]),
-          cc.map((v, k) => v - a[k]),
-        );
-        const center = a.map((v, k) => (v + bb[k] + cc[k] + corners[3][k]) / 4);
-        if (
-          dot(
-            normal,
-            eye.map((v, k) => v - center[k]),
-          ) >= 0
-        )
-          continue;
-        const visibleCorners = corners.map((p) => projectVertex(p, m));
-        if (visibleCorners.some((x) => !x)) continue;
-        const dist = dot(
-          center.map((v, k) => v - eye[k]),
-          center.map((v, k) => v - eye[k]),
-        );
-        faces.push({ r, fi, corners, dist, target });
-      }
-    }
-  }
-  faces.sort((a, b) => b.dist - a.dist);
-  for (const f of faces) drawSoftwareFace(ctx, f, m, w);
+  drawRaster(glCanvas, {
+    kind: model,
+    rgba: displayRGBA,
+    cam: mainCamera(),
+    alpha: viewAlpha,
+    guide: grid ? layers[activeLayer]?.target : null,
+    mask: displayMask(),
+    light: viewLight,
+  });
   drawCursor();
 }
 // Geometry / WebGL (all rendering and picking is local).
-const vertexShader = `attribute vec3 p;attribute vec2 uv;attribute float lit;attribute float piece;uniform mat4 vp;varying vec2 vUV;varying float vLight;varying float vPart;void main(){vUV=uv;vLight=lit;vPart=piece;gl_Position=vp*vec4(p,1.);}`;
-// The selection must be evaluated before discarding empty outer-layer texels.
-// The cyan overlay is a rendering-only guide: it never changes the skin texture.
+const vertexShader = `
+attribute vec3 p;
+attribute vec2 uv;
+attribute float lit;
+attribute vec4 bounds;
+uniform mat4 vp;
+varying vec2 vUV;
+varying vec4 vBounds;
+varying float vLight;
+void main(){vUV=uv*64.;vBounds=bounds;vLight=lit;gl_Position=vp*vec4(p,1.);}`;
+// Un fragmento de borde nunca lee un texel de otra isla UV.
 const fragmentShader = `precision highp float;
 varying vec2 vUV;
+varying vec4 vBounds;
 varying float vLight;
-uniform sampler2D tex;
-uniform sampler2D sel;
-uniform float brightness;
-uniform float showGrid;
-uniform float layerAlpha;
+uniform sampler2D tex,sel;
+uniform float brightness,showGrid,layerAlpha,outerGuide;
 void main(){
- vec4 c=texture2D(tex,vUV);
- float selected=texture2D(sel,vUV).r;
- vec2 t=fract(vUV*64.);
+ vec2 texel=clamp(floor(vUV),vBounds.xy,vBounds.zw);
+ vec2 uv=(texel+.5)/64.;
+ vec4 c=texture2D(tex,uv);
+ float marked=texture2D(sel,uv).r;
+ vec2 t=fract(vUV);
  vec2 edge=min(t,1.-t);
  float border=1.-step(.047,min(edge.x,edge.y));
- if(c.a<.025){
-  if(selected>.5){
-   // Make selected but transparent shell pixels visible while retaining the base below.
-   vec3 tint=mix(vec3(.24,.81,1.),vec3(.15,.39,.51),showGrid*border*.65);
-   gl_FragColor=vec4(tint,(.32+.12*showGrid*border)*layerAlpha);
-   return;
-  }
+ if(c.a==0.){
+  if(marked>.5){gl_FragColor=vec4(.24,.81,1.,.38);return;}
   if(showGrid<.5)discard;
-  // Transparent pixels remain unpainted; tint is only a viewport guide.
+  if(outerGuide>.5){
+   if(border<.5) discard;
+   gl_FragColor=vec4(.70,.65,.92,.35*layerAlpha);return;
+  }
   gl_FragColor=border>.5?vec4(.34,.31,.49,.96*layerAlpha):vec4(vec3(.64,.61,.81)*vLight,.96*layerAlpha);
   return;
  }
  c.rgb*=vLight*brightness*(1.-showGrid*border*.25);
- c.rgb=mix(c.rgb,vec3(.24,.81,1.),selected*.27);
- c.a*=layerAlpha;
+ c.rgb=mix(c.rgb,vec3(.24,.81,1.),marked*.32);
+ c.a=max(c.a*layerAlpha,marked*.36);
  gl_FragColor=c;
 }`;
-const pickShader = `precision highp float;varying vec2 vUV;varying float vPart;void main(){float x=floor(clamp(vUV.x*64.,0.,63.999));float y=floor(clamp(vUV.y*64.,0.,63.999));gl_FragColor=vec4(x/255.,y/255.,vPart/255.,1.);}`;
 function compileShader(type, src) {
   let s = gl.createShader(type);
   gl.shaderSource(s, src);
@@ -387,7 +139,8 @@ function shaderProgram(fs) {
     p: gl.getAttribLocation(p, "p"),
     uv: gl.getAttribLocation(p, "uv"),
     lit: gl.getAttribLocation(p, "lit"),
-    piece: gl.getAttribLocation(p, "piece"),
+    bounds: gl.getAttribLocation(p, "bounds"),
+    outerGuide: gl.getUniformLocation(p, "outerGuide"),
     vp: gl.getUniformLocation(p, "vp"),
     tex: gl.getUniformLocation(p, "tex"),
     sel: gl.getUniformLocation(p, "sel"),
@@ -405,7 +158,7 @@ function initGL() {
     gl = glCanvas.getContext("webgl", {
       alpha: true,
       premultipliedAlpha: true,
-      antialias: true,
+      antialias: false,
       preserveDrawingBuffer: true,
     });
     if (!gl) {
@@ -457,44 +210,18 @@ function pushFace(dst, corners, rc, luminance, part) {
       [rect.x / 64, (rect.y + rect.h) / 64],
     ];
   for (const j of [0, 2, 1, 0, 3, 2])
-    dst.push(...corners[j], ...uv[j], luminance, part + 1);
+    dst.push(
+      ...corners[j],
+      ...uv[j],
+      luminance,
+      rc.x,
+      rc.y,
+      rc.x + rc.w - 1,
+      rc.y + rc.h - 1,
+    );
 }
 function meshCube(dst, box, outer = false) {
-  let [cx, cy, cz] = box.pos;
-  let ex = 0,
-    ey = 0,
-    ez = 0;
-  if (exploded) {
-    let i = box.index;
-    if (i === 0) ey = explodeGap;
-    if (i === 1) ez = 0;
-    if (i === 2) ex = -explodeGap;
-    if (i === 3) ex = explodeGap;
-    if (i === 4) {
-      ex = -explodeGap * 0.45;
-      ey = -explodeGap * 0.65;
-    }
-    if (i === 5) {
-      ex = explodeGap * 0.45;
-      ey = -explodeGap * 0.65;
-    }
-  }
-  cx += ex;
-  cy += ey;
-  cz += ez;
-  let grow = outer ? (box.index === 0 ? 0.47 : 0.26) : 0;
-  let x = box.w / 2 + grow,
-    y = box.h / 2 + grow,
-    z = box.d / 2 + grow;
-  const P = (xx, yy, zz) => [cx + xx, cy + yy, cz + zz];
-  const polys = [
-    [P(-x, y, z), P(x, y, z), P(x, -y, z), P(-x, -y, z)], // front +z
-    [P(x, y, -z), P(-x, y, -z), P(-x, -y, -z), P(x, -y, -z)], // back -z
-    [P(-x, y, -z), P(-x, y, z), P(-x, -y, z), P(-x, -y, -z)], // anatomical right -x
-    [P(x, y, z), P(x, y, -z), P(x, -y, -z), P(x, -y, z)], // anatomical left +x
-    [P(-x, y, -z), P(x, y, -z), P(x, y, z), P(-x, y, z)], // top +y
-    [P(-x, -y, z), P(x, -y, z), P(x, -y, -z), P(-x, -y, -z)], // bottom -y
-  ];
+  const polys = softwareCorners(box, outer);
   const light = [1, 0.63, 0.77, 0.86, 1.16, 0.53],
     rects = rectsFor(box, outer);
   for (let j = 0; j < 6; j++)
@@ -514,8 +241,8 @@ function rebuildModel() {
       const sub = [];
       meshCube(sub, partState(i), target === "outer");
       flat.push(...sub);
-      gpu.groups.push({ target, part: i, offset, count: sub.length / 7 });
-      offset += sub.length / 7;
+      gpu.groups.push({ target, part: i, offset, count: sub.length / 10 });
+      offset += sub.length / 10;
     }
   }
   gpu.vertexCount = offset;
@@ -529,10 +256,13 @@ function updateSelectionTexture() {
     return;
   }
   if (!gpu) return;
-  const arr = new Uint8Array(PIXELS * 4);
-  if (selection)
+  const arr = (gpu.maskBytes ||= new Uint8Array(PIXELS * 4));
+  arr.fill(0);
+  const mask = displayMask();
+  if (mask)
     for (let i = 0; i < PIXELS; i++)
-      if (selection[i]) arr.set([255, 255, 255, 255], i * 4);
+      if (mask[i]) arr.set([255, 255, 255, 255], i * 4);
+  gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, gpu.selection);
   gl.texImage2D(
     gl.TEXTURE_2D,
@@ -634,11 +364,11 @@ function enableProgram(p) {
     [p.p, 3, 0],
     [p.uv, 2, 12],
     [p.lit, 1, 20],
-    [p.piece, 1, 24],
+    [p.bounds, 4, 24],
   ])
     if (loc >= 0) {
       gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 28, offset);
+      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 40, offset);
     }
   gl.uniformMatrix4fv(p.vp, false, cameraMatrix());
 }
@@ -655,20 +385,14 @@ function drawGroups() {
     gl.uniform1f(p.brightness, viewLight);
   }
   for (const g of gpu.groups) {
-    if (
-      !visibleParts[g.part] ||
-      (g.target === "outer" && (!outerShown || outerPreview === "base")) ||
-      (g.target === "base" && outerPreview === "outer")
-    )
-      continue;
+    const alpha = viewAlpha(g.target, g.part);
+    if (!alpha) continue;
+    gl.uniform1f(p.outerGuide, g.target === "outer" ? 1 : 0);
     gl.uniform1f(
       p.showGrid,
       grid && g.target === layers[activeLayer]?.target ? 1 : 0,
     );
-    gl.uniform1f(
-      p.layerAlpha,
-      g.target === "outer" && outerPreview === "ghost" ? 0.3 : 1,
-    );
+    gl.uniform1f(p.layerAlpha, alpha);
     gl.drawArrays(gl.TRIANGLES, g.offset, g.count);
   }
 }
@@ -698,19 +422,14 @@ function scheduleRender() {
     renderQueued = true;
     requestAnimationFrame(() => {
       renderQueued = false;
-      drawGL();
+      if (view !== "2d") drawGL();
+      syncFromPrimary();
     });
   }
 }
 function resizeGL() {
-  const w = Math.max(
-      1,
-      Math.round(glCanvas.clientWidth * Math.min(devicePixelRatio || 1, 2)),
-    ),
-    h = Math.max(
-      1,
-      Math.round(glCanvas.clientHeight * Math.min(devicePixelRatio || 1, 2)),
-    );
+  const w = Math.max(1, Math.round(glCanvas.clientWidth * renderScale())),
+    h = Math.max(1, Math.round(glCanvas.clientHeight * renderScale()));
   if (cursorCanvas.width !== w || cursorCanvas.height !== h) {
     cursorCanvas.width = w;
     cursorCanvas.height = h;
@@ -721,8 +440,6 @@ function resizeGL() {
     if (glCanvas.width !== w || glCanvas.height !== h) {
       glCanvas.width = w;
       glCanvas.height = h;
-      software.pick.width = w;
-      software.pick.height = h;
     }
     scheduleRender();
     return;
@@ -791,10 +508,11 @@ function panCamera(dx, dy) {
   scheduleRender();
 }
 function zoomCameraAt(clientX, clientY, delta) {
+  if (!Number.isFinite(delta)) return;
   const next = Math.max(10, Math.min(250, zoom * Math.exp(delta * 0.0012)));
   if (next === zoom) return;
   const hit = pickFromClient(clientX, clientY),
-    plane = hitWorld(hit),
+    plane = hit ? rayPlaneHit(clientX, clientY, hit) : cameraTarget,
     before = screenPlanePoint(clientX, clientY, plane);
   zoom = next;
   const after = screenPlanePoint(clientX, clientY, plane);
@@ -803,23 +521,29 @@ function zoomCameraAt(clientX, clientY, delta) {
   scheduleRender();
 }
 function updateAtlasTransform() {
-  const stage = $("stage"),
+  const stage = $("mainView"),
     half = view === "split";
+  const stacked = half && refShown();
   const base = Math.max(
-    90,
+    60,
     Math.min(
-      (half ? stage.clientWidth / 2 : stage.clientWidth) - 26,
-      stage.clientHeight - 85,
+      (half && !stacked ? stage.clientWidth / 2 : stage.clientWidth) - 26,
+      stacked ? stage.clientHeight / 2 - 14 : stage.clientHeight - 85,
     ),
   );
   const dimension = base * uvZoom;
   // El atlas ampliado solo debe responder dentro de su mitad del visor.
   const inset = Math.max(0, dimension / 2 - stage.clientWidth / 4 - uvPan[0]);
-  atlas.style.clipPath =
-    half && inset ? "inset(0 0 0 " + inset + "px)" : "none";
+  atlas.style.clipPath = stacked
+    ? "inset(" +
+      Math.max(0, dimension / 2 - stage.clientHeight / 4 - uvPan[1]) +
+      "px 0 0 0)"
+    : half && inset
+      ? "inset(0 0 0 " + inset + "px)"
+      : "none";
   atlas.style.width = atlas.style.height = dimension + "px";
-  atlas.style.left = half ? "75%" : "50%";
-  atlas.style.top = "50%";
+  atlas.style.left = half && !stacked ? "75%" : "50%";
+  atlas.style.top = stacked ? "75%" : "50%";
   atlas.style.transform = `translate(calc(-50% + ${uvPan[0]}px),calc(-50% + ${uvPan[1]}px))`;
 }
 function zoomUVAt(e) {
@@ -840,97 +564,9 @@ function panUV(dx, dy) {
   uvPan[0] += dx;
   uvPan[1] += dy;
   updateAtlasTransform();
+  syncFromPrimary();
 }
-// In the Canvas 2D renderer textures are rasterized by affine triangles.
-// Pick through those very same triangles, avoiding perspective/texture drift.
-function triangleWeights(x, y, a, b, c) {
-  const den = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
-  if (Math.abs(den) < 0.000001) return null;
-  const u = ((b.y - c.y) * (x - c.x) + (c.x - b.x) * (y - c.y)) / den;
-  const v = ((c.y - a.y) * (x - c.x) + (a.x - c.x) * (y - c.y)) / den;
-  const w = 1 - u - v;
-  return u >= -0.00001 && v >= -0.00001 && w >= -0.00001 ? [u, v, w] : null;
-}
-function pickSoftwareFromClient(
-  clientX,
-  clientY,
-  target = layers[activeLayer]?.target || "base",
-) {
-  const rect = glCanvas.getBoundingClientRect();
-  if (!rect.width || !rect.height) return null;
-  const mx = ((clientX - rect.left) * glCanvas.width) / rect.width,
-    my = ((clientY - rect.top) * glCanvas.height) / rect.height;
-  if (mx < 0 || my < 0 || mx >= glCanvas.width || my >= glCanvas.height)
-    return null;
-  const m = cameraMatrix(),
-    eye = cameraEye(),
-    isOuter = target === "outer";
-  let best = null,
-    nearest = Infinity;
-  for (let i = 0; i < 6; i++) {
-    if (!visibleParts[i]) continue;
-    const b = partState(i),
-      quads = softwareCorners(b, isOuter),
-      uvs = rectsFor(b, isOuter);
-    for (let fi = 0; fi < 6; fi++) {
-      const corners = quads[fi],
-        a = corners[0],
-        bb = corners[1],
-        cc = corners[2];
-      const normal = cross(
-        bb.map((v, k) => v - a[k]),
-        cc.map((v, k) => v - a[k]),
-      );
-      const center = a.map((v, k) => (v + bb[k] + cc[k] + corners[3][k]) / 4);
-      if (
-        dot(
-          normal,
-          eye.map((v, k) => v - center[k]),
-        ) >= 0
-      )
-        continue;
-      const p = corners.map((v) => projectVertex(v, m));
-      if (p.some((v) => !v)) continue;
-      for (const tri of [
-        [0, 1, 2],
-        [0, 2, 3],
-      ]) {
-        const w = triangleWeights(mx, my, p[tri[0]], p[tri[1]], p[tri[2]]);
-        if (!w) continue;
-        const z = w[0] * p[tri[0]].z + w[1] * p[tri[1]].z + w[2] * p[tri[2]].z;
-        if (z >= nearest) continue;
-        const uv = [
-            [0, 0],
-            [1, 0],
-            [1, 1],
-            [0, 1],
-          ],
-          u =
-            w[0] * uv[tri[0]][0] + w[1] * uv[tri[1]][0] + w[2] * uv[tri[2]][0];
-        const v =
-            w[0] * uv[tri[0]][1] + w[1] * uv[tri[1]][1] + w[2] * uv[tri[2]][1],
-          r = uvs[fi];
-        const x = r.x + Math.max(0, Math.min(r.w - 1, Math.floor(u * r.w)));
-        const y = r.y + Math.max(0, Math.min(r.h - 1, Math.floor(v * r.h)));
-        best = {
-          x,
-          y,
-          part: i,
-          fi,
-          face: { ...r, part: i, fi, target },
-          depth: z,
-        };
-        nearest = z;
-      }
-    }
-  }
-  return best;
-}
-function pickFromClient(
-  clientX,
-  clientY,
-  target = layers[activeLayer]?.target || "base",
-) {
+function pickFromClient(clientX, clientY, target = currentTarget()) {
   const bounds = glCanvas.getBoundingClientRect();
   if (!bounds.width || !bounds.height) return null;
   const mx = (clientX - bounds.left) / bounds.width,
@@ -948,9 +584,11 @@ function pickFromClient(
   let best = null,
     bestDist = Infinity;
   for (let i = 0; i < 6; i++) {
-    if (!visibleParts[i]) continue;
+    // Si aún se ve la otra capa de la pieza oculta, impide pintar a través de ella.
+    const hidden = !viewAlpha(target, i);
+    if (hidden && !viewAlpha(isOuter ? "base" : "outer", i)) continue;
     const b = partState(i),
-      quad = softwareCorners(b, isOuter),
+      quad = softwareCorners(b, hidden ? !isOuter : isOuter),
       rects = rectsFor(b, isOuter);
     for (let fi = 0; fi < 6; fi++) {
       const corners = quad[fi],
@@ -984,14 +622,16 @@ function pickFromClient(
             r.h - 1,
             Math.max(0, Math.floor(Math.max(0, v - 0.00000001) * r.h)),
           );
-      best = {
-        x: px,
-        y: py,
-        part: i,
-        face: { ...r, part: i, fi, target },
-        fi,
-        depth: t,
-      };
+      best = hidden
+        ? null
+        : {
+            x: px,
+            y: py,
+            part: i,
+            face: { ...r, part: i, fi, target },
+            fi,
+            depth: t,
+          };
       bestDist = t;
     }
   }
@@ -1040,7 +680,13 @@ function drawCursor() {
       ctx.restore();
     }
   }
-  if (view === "2d" || !hover || !hover.face || !visibleParts[hover.part])
+  if (
+    floating ||
+    view === "2d" ||
+    !hover ||
+    !hover.face ||
+    !viewAlpha(hover.face.target, hover.part)
+  )
     return;
   const b = partState(hover.part),
     corners = softwareCorners(b, hover.face.target === "outer")[
@@ -1049,7 +695,7 @@ function drawCursor() {
   if (!corners) return;
   const r = hover.face,
     m = cameraMatrix(),
-    span = brushSize;
+    span = tool === "pixels" ? 1 : brushSize;
   if (tool === "stamp" && clipboard) {
     const colors = [];
     forStampPixels(hover, (px, py, pixel) => {
@@ -1081,7 +727,10 @@ function drawCursor() {
     for (let ox = 0; ox < span; ox++) {
       const px = hover.x + ox - radius,
         py = hover.y + oy - radius;
-      if (!faceFilter(px, py, r) || (selection && !selection[py * 64 + px]))
+      if (
+        !faceFilter(px, py, r) ||
+        (tool !== "pixels" && selection && !selection[py * 64 + px])
+      )
         continue;
       const u0 = (px - r.x) / r.w,
         v0 = (py - r.y) / r.h,

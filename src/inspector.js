@@ -1,7 +1,10 @@
 "use strict";
 // Paneles de edición, capas y colores.
 function updateTool(t) {
+  cancelGesture();
   tool = t;
+  refFocus = false;
+  updatePixelUI();
   focusTool(t);
   document
     .querySelectorAll("[data-tool]")
@@ -9,15 +12,17 @@ function updateTool(t) {
   $("toolName").textContent = TOOL_NAMES[tool];
   $("eyedropOptions").hidden = tool !== "eyedrop";
   $("stageHint").textContent =
-    tool === "select" || tool === "lasso"
-      ? "Selección: arrastra un área; Ctrl + clic selecciona toda la pieza. Shift + arrastre suma; Ctrl + arrastre resta."
-      : tool === "gradient"
-        ? "Arrastra para definir la dirección. Usa una selección para limitar el degradado."
-        : tool === "eyedrop"
-          ? "Haz clic en un píxel para copiar su color sin modificar la skin."
-          : tool === "stamp"
-            ? "Haz clic en el destino para pegar el diseño copiado (girar/reflejar en el panel)."
-            : "Pinta sobre los píxeles resaltados · Clic derecho para girar · Rueda para zoom";
+    tool === "pixels"
+      ? "Ctrl + clic para alternar · Arrastra para sumar · Ctrl + C / X / V · Flechas para ajustar · Enter para aplicar"
+      : tool === "select" || tool === "lasso"
+        ? "Selección: arrastra un área; Ctrl + clic selecciona toda la pieza. Shift + arrastre suma; Ctrl + arrastre resta."
+        : tool === "gradient"
+          ? "Arrastra para definir la dirección. Usa una selección para limitar el degradado."
+          : tool === "eyedrop"
+            ? "Haz clic en un píxel para copiar su color sin modificar la skin."
+            : tool === "stamp"
+              ? "Haz clic en el destino para pegar el diseño copiado (girar/reflejar en el panel)."
+              : "Pinta sobre los píxeles resaltados · Clic derecho para girar · Rueda para zoom";
 }
 function notify(s) {
   const n = $("notice");
@@ -125,24 +130,6 @@ function renderLayers() {
   $("targetName").textContent =
     layers[activeLayer].target === "outer" ? "Exterior" : "Base";
 }
-function renderParts() {
-  const box = $("partButtons");
-  box.innerHTML = "";
-  PART_NAMES.forEach((n, i) => {
-    const b = document.createElement("button");
-    setIcon(b, visibleParts[i] ? "eye" : "eye-off");
-    b.append(n);
-    b.className = visibleParts[i] ? "" : "off";
-    b.onclick = () => {
-      remember();
-      visibleParts[i] = !visibleParts[i];
-      scheduleRender();
-      renderParts();
-      queueSave();
-    };
-    box.append(b);
-  });
-}
 function countExteriorPixels() {
   let count = 0;
   for (const l of layers)
@@ -154,11 +141,13 @@ function countExteriorPixels() {
   return count;
 }
 function setPaintTarget(target) {
+  refFocus = false;
   let index = layers.findIndex(
     (l) => l.target === target && l.visible && !l.locked,
   );
   if (index < 0) index = layers.findIndex((l) => l.target === target);
   if (index < 0) {
+    if (layers.length >= 24) return notify("Límite de capas alcanzado");
     remember();
     layers.push(
       newLayer(
@@ -212,6 +201,7 @@ function updateToggles() {
   $("explode").title = exploded ? "Unir partes" : "Separar partes";
   $("explode").setAttribute("aria-label", $("explode").title);
   updatePaintControls();
+  syncEye();
 }
 
 // Embedded color editor; never opens an operating-system color dialog.
